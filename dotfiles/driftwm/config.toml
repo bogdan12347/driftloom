@@ -1,0 +1,243 @@
+# ============================================================================
+#  driftwm — бесконечный холст в стиле macOS
+#  Проверка: driftwm --check-config
+#  Ключи и значения соответствуют config.reference.toml driftwm 0.24.x
+# ============================================================================
+
+# Mod = Super. В окне поверх другого рабочего стола driftwm сам заменит его на Alt.
+mod_key = "super"
+
+focus_follows_mouse = false
+focus_placement = "center"
+window_placement = "auto"
+
+# Автозапуск: верхняя Liquid Glass панель (с русской локалью для часов),
+# центр уведомлений и обои из настроек (картинка swaybg или живое видео mpvpaper).
+# Скрипт обоев читает ~/.config/driftwm-shell/wallpaper.conf.
+autostart = [
+  "LANG=ru_RU.UTF-8 waybar",
+  "swaync",
+  "~/.local/bin/driftwm-wallpaper.sh apply",
+]
+
+[session]
+suspend_on_close = false
+restore_windows = true
+restore_camera = true
+restore_bookmarks = true
+
+[env]
+# Приложения, запущенные driftwm, видят эти переменные.
+# @HOME@ подставляется установщиком setup_drift.sh в домашний каталог.
+TERMINAL = "kitty"
+LAUNCHER = "@HOME@/.local/bin/driftwm-fuzzel"
+# kitty в driftwm читает свой конфиг из ~/.config/driftwm-shell/kitty, а не из
+# ~/.config/kitty — тема driftwm не попадает в KDE и наоборот.
+KITTY_CONFIG_DIRECTORY = "@HOME@/.config/driftwm-shell/kitty"
+
+# --- Изоляция от KDE/Plasma (если стоят рядом) ---
+# Темы, шрифты и платформенные темы Plasma не попадают в приложения driftwm:
+# GTK-приложения получают тёмную Adwaita вместо темы из kde-gtk-config,
+# Qt-приложения — Fusion вместо Breeze/kde-platformtheme.
+XDG_CURRENT_DESKTOP = "driftwm"
+XDG_SESSION_DESKTOP = "driftwm"
+XDG_MENU_PREFIX = ""
+KDE_FULL_SESSION = ""
+KDE_SESSION_VERSION = ""
+KDE_SESSION_UID = ""
+GTK_THEME = "Adwaita:dark"
+QT_QPA_PLATFORMTHEME = "generic"
+QT_STYLE_OVERRIDE = "Fusion"
+
+# ---------------------------------------------------------------------------
+# Холст: бесконечный, с якорями-«столами» по углам и в центре.
+# ---------------------------------------------------------------------------
+[canvas]
+size = "infinite"
+void = false
+
+[navigation]
+home = [0, 0]
+# Пять опорных точек: центр + четыре угла виртуальных «столов».
+# Их показывают Overview (zoom-to-fit) и focus-nearest.
+anchors = [[0, 0], [-1750, 1750], [1750, 1750], [1750, -1750], [-1750, -1750]]
+trackpad_speed = 1.5
+mouse_speed = 1.0
+drift = 0.65              # инерция после свайпа/броска (0 — выкл., 1 — максимум)
+camera_speed = 0.18       # плавность полёта камеры (меньше — мягче)
+nudge_step = 24
+resize_step = 24
+pan_step = 120.0
+auto_navigate_on_close = true
+auto_navigate_on_click = false
+
+[navigation.bookmarks]
+# Закладки-«столы» (canvas px, Y вверх). Кнопки 1–4 есть в верхней панели.
+"1" = [-1750, 1750]
+"2" = [1750, 1750]
+"3" = [1750, -1750]
+"4" = [-1750, -1750]
+
+[navigation.edge_pan]
+zone = 90.0
+speed_min = 4.0
+speed_max = 10.0
+cursor_pan = false
+cursor_zone = 20.0
+latency_ms = 120
+
+[zoom]
+min = "fit"
+max = 4.0
+step = 1.12               # шаг зума с клавиатуры (1.12 = +12%)
+trackpad_speed = 1.1
+mouse_speed = 1.5         # колесо мыши над холстом
+fit_padding = 96.0
+reset_on_new_window = false
+reset_on_activation = true
+interact_min = 0.5
+
+[snap]
+enabled = true
+gap = 16.0                # зазор между примагниченными окнами
+outer_gap = 16.0          # зазор до края экрана и панели
+distance = 28.0
+break_force = 36.0
+corners = true
+centers = false
+
+# ---------------------------------------------------------------------------
+# Окна в стиле macOS: крупные скругления, тонкая светлая рамка, тень,
+# полупрозрачность и размытие фона.
+# ---------------------------------------------------------------------------
+[decorations]
+bg_color = "#1b1d2e"          # фон собственной полосы заголовка driftwm
+fg_color = "#eef1fb"
+corner_radius = 22            # Liquid Glass: крупные скругления
+shadow = true
+title_bar_height = 34
+font = "Inter"
+font_size = 12
+font_weight = "semibold"
+title_align = "center"
+default_mode = "client"       # терминалы скрывают заголовок правилом ниже
+border_width = 1
+border_color = "#ffffff1c"          # неактивное окно: тонкая светлая кромка
+border_color_focused = "#ffffff4d"  # активное окно: глянцевый кант
+opacity = 0.87
+opacity_focused = 0.94
+blur = true
+
+[effects]
+blur_radius = 5
+blur_strength = 1.35
+animate_blur_fps = 20
+animation_speed = 0.32
+animation_scale = 0.95
+
+# ---------------------------------------------------------------------------
+# Фон: его рисует программа обоев (swaybg — картинка, mpvpaper — видео),
+# сам driftwm фон не рисует (type = "none"). Скрипт обоев — ~/.local/bin/driftwm-wallpaper.sh.
+# Чистый фон без сетки и точек.
+# ---------------------------------------------------------------------------
+[background]
+type = "none"
+
+# Виртуальный монитор QEMU с virtio-vga-gl: EDID отдаёт 640x480 первым
+# режимом, поэтому задаём 1920x1080@60 явно. На реальном железе имя монитора
+# другое — посмотрите `driftwm msg state` → outputs[].name и поправьте.
+[[outputs]]
+name = "Virtual-1"
+mode = "1920x1080@60"
+scale = 1.0
+
+[cursor]
+theme = "Adwaita"
+size = 24
+
+[input.keyboard]
+layout = "us,ru"
+repeat_rate = 25
+repeat_delay = 200
+layout_independent = true   # Super-хоткеи работают и в русской раскладке
+num_lock = true
+caps_lock = false
+
+[input.trackpad]
+tap_to_click = true
+natural_scroll = true
+tap_and_drag = true
+accel_speed = 0.0
+accel_profile = "adaptive"
+disable_while_typing = true
+enable = true
+
+[input.mouse]
+accel_speed = 0.0
+accel_profile = "flat"
+natural_scroll = false
+left_handed = false
+
+[xwayland]
+enabled = true
+path = "xwayland-satellite"
+
+# ---------------------------------------------------------------------------
+# Горячие клавиши (дополняют и переопределяют стандартные)
+# ---------------------------------------------------------------------------
+[keybindings]
+# --- Программы (Spotlight и терминал как в macOS) ---
+"mod+space" = "exec @HOME@/.local/bin/driftwm-fuzzel"   # Spotlight (fuzzel, конфиг driftwm)
+"mod+d" = "exec @HOME@/.local/bin/driftwm-fuzzel"       # дубль для привычки
+"mod+return" = "exec kitty"         # терминал
+"mod+shift+r" = "reload-config"     # перечитать config.toml
+# --- Раскладка: тап Alt+Shift ---
+"alt+shift" = "switch-layout next"
+# --- Панорамирование холста: Super+Alt+стрелки (плавный pan-viewport) ---
+"mod+alt+up" = "pan-viewport up"
+"mod+alt+down" = "pan-viewport down"
+"mod+alt+left" = "pan-viewport left"
+"mod+alt+right" = "pan-viewport right"
+# --- Зум: Super+= / Super+- / Super+0 (в конфиге по умолчанию уже есть) ---
+# --- Обзор: Super+W (zoom-to-fit), Super+Shift+W (кластер окна) ---
+# --- Центр/дом: Super+A (home-toggle), Super+C (center-window) ---
+# --- Закладки: Super+1..4 (перейти), Super+Shift+1..4 (сохранить) ---
+# --- Скриншот области в буфер обмена (как Cmd+Shift+4) ---
+"mod+shift+s" = "spawn grim -g \"$(slurp -d)\" - | wl-copy"
+
+# ---------------------------------------------------------------------------
+# Правила окон: «стеклянные» терминалы без заголовка
+# ---------------------------------------------------------------------------
+[[window_rules]]
+app_id = "kitty"
+decoration = "minimal"
+opacity = 0.82
+blur = true
+corner_radius = 22
+border_width = 1
+border_color = "#ffffff1a"
+border_color_focused = "#ffffff4d"
+shadow = true
+
+[[window_rules]]
+app_id = "foot"
+decoration = "minimal"
+opacity = 0.84
+blur = true
+corner_radius = 22
+border_width = 1
+border_color = "#ffffff1a"
+border_color_focused = "#ffffff45"
+shadow = true
+
+[[window_rules]]
+app_id = "driftwm-settings"
+decoration = "minimal"
+opacity = 0.92
+blur = true
+corner_radius = 22
+border_width = 1
+border_color = "#ffffff1a"
+border_color_focused = "#ffffff4d"
+shadow = true
+size = [1140, 760]

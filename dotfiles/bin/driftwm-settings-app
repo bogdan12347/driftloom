@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Окно настроек driftwm (GTK3 + WebKit2GTK 4.1, интерфейс Liquid Glass).
+# Запуск: driftwm-settings-app  (или через ⚙ в панели / ярлык «Настройки driftwm»).
+exec python3 "$HOME/.local/share/driftwm-settings/app.py" "$@"

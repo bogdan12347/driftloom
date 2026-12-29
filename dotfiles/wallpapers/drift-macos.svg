@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2560" height="1600" viewBox="0 0 2560 1600">
+  <!-- «Drift Aurora» — минималистичные обои в духе macOS: глубокий сине-фиолетовый
+       градиент, мягкие световые пятна и тонкая световая полоса.
+       Рендер в PNG: rsvg-convert -w 2560 -h 1600 drift-macos.svg -o drift-macos.png -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.65" y2="1">
+      <stop offset="0" stop-color="#070b1d"/>
+      <stop offset="0.42" stop-color="#141a3a"/>
+      <stop offset="0.78" stop-color="#241c42"/>
+      <stop offset="1" stop-color="#0d1a2e"/>
+    </linearGradient>
+    <radialGradient id="glowBlue" cx="0.42" cy="0.55" r="0.55">
+      <stop offset="0" stop-color="#5b8cff" stop-opacity="0.88"/>
+      <stop offset="0.5" stop-color="#4f6fe0" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#4f6fe0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowViolet" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#a06cff" stop-opacity="0.62"/>
+      <stop offset="0.55" stop-color="#a06cff" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#a06cff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowPink" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ff7ab6" stop-opacity="0.46"/>
+      <stop offset="0.6" stop-color="#ff7ab6" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#ff7ab6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowTeal" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#2dd4bf" stop-opacity="0.42"/>
+      <stop offset="0.6" stop-color="#2dd4bf" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#2dd4bf" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="band" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8fb3ff" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#a8c6ff" stop-opacity="0.24"/>
+      <stop offset="1" stop-color="#8fb3ff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="vignette" cx="0.5" cy="0.46" r="0.78">
+      <stop offset="0" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="0.72" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.52"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="2560" height="1600" fill="url(#bg)"/>
+
+  <!-- Световые пятна -->
+  <circle cx="720" cy="960" r="980" fill="url(#glowBlue)"/>
+  <circle cx="2150" cy="430" r="820" fill="url(#glowViolet)"/>
+  <circle cx="1130" cy="1430" r="740" fill="url(#glowPink)"/>
+  <circle cx="2340" cy="1340" r="560" fill="url(#glowTeal)"/>
+
+  <!-- Тонкая световая полоса -->
+  <ellipse cx="1280" cy="680" rx="1500" ry="150" fill="url(#band)" opacity="0.55" transform="rotate(-13 1280 680)"/>
+  <ellipse cx="1280" cy="620" rx="1250" ry="48" fill="url(#band)" opacity="0.35" transform="rotate(-13 1280 620)"/>
+
+  <!-- Виньетка -->
+  <rect width="2560" height="1600" fill="url(#vignette)"/>
+</svg>

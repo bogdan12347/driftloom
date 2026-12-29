@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Настройки driftwm
+Name[en]=driftwm Settings
+Comment=Настройки системы: обои, экран (разрешение/Гц), Wi-Fi, Bluetooth, звук, уведомления
+Exec=@HOME@/.local/bin/driftwm-settings-app
+Icon=preferences-system
+Terminal=false
+Categories=Settings;DesktopSettings;System;
+Keywords=settings;wallpaper;обои;wifi;bluetooth;bluetooth;driftwm;
+OnlyShowIn=driftwm;

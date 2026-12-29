@@ -1,0 +1,204 @@
+// Waybar — liquid-glass панель в духе референса (капсулы, тёмное стекло).
+// Слева — ✦ + активное окно + остальные открытые окна + статистика;
+// в центре — навигация по холсту driftwm (координаты/зум, домой 0,0, закладки 1–4);
+// справа — часы, скриншот, обои, уведомления, погода, медиа, сеть/Wi-Fi, Bluetooth,
+// трей, раскладка, настройки.
+// Зависимости: driftwm, jq, fuzzel, kitty, nmcli (NetworkManager), bluetoothctl (bluez),
+// mpvpaper/swaybg, grim/slurp/wl-copy, curl, zenity, JetBrainsMono Nerd Font, Inter.
+{
+  "layer": "top",
+  "position": "top",
+  "height": 40,
+  "spacing": 2,
+  "margin-top": 8,
+  "margin-left": 12,
+  "margin-right": 12,
+
+  "modules-left": ["custom/launcher", "custom/win-1", "custom/win-2", "custom/win-3", "custom/win-4", "custom/stats"],
+  "modules-center": ["custom/canvas", "custom/home", "custom/bookmark-1", "custom/bookmark-2", "custom/bookmark-3", "custom/bookmark-4"],
+  "modules-right": ["custom/clock", "custom/screenshot", "custom/wallpaper", "custom/dnd", "custom/weather", "mpris", "network", "custom/bluetooth", "tray", "custom/layout", "custom/settings"],
+
+  // ---------------------------------------------------------------- слева
+  "custom/launcher": {
+    "format": "✦",
+    "tooltip": true,
+    "tooltip-format": "Spotlight (fuzzel) · Super+Space",
+    "on-click": "$HOME/.local/bin/driftwm-fuzzel"
+  },
+
+  // Слот 1 — активное окно (app + заголовок), слоты 2–4 — остальные окна.
+  "custom/win-1": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-windows.sh 1",
+    "return-type": "json",
+    "hide-empty-text": true,
+    "on-click": "$HOME/.config/waybar/scripts/driftwm-win-action.sh focus 1",
+    "on-click-right": "$HOME/.config/waybar/scripts/driftwm-win-action.sh close 1",
+    "on-click-middle": "$HOME/.config/waybar/scripts/driftwm-win-action.sh suspend 1"
+  },
+  "custom/win-2": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-windows.sh 2",
+    "return-type": "json",
+    "hide-empty-text": true,
+    "on-click": "$HOME/.config/waybar/scripts/driftwm-win-action.sh focus 2",
+    "on-click-right": "$HOME/.config/waybar/scripts/driftwm-win-action.sh close 2",
+    "on-click-middle": "$HOME/.config/waybar/scripts/driftwm-win-action.sh suspend 2"
+  },
+  "custom/win-3": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-windows.sh 3",
+    "return-type": "json",
+    "hide-empty-text": true,
+    "on-click": "$HOME/.config/waybar/scripts/driftwm-win-action.sh focus 3",
+    "on-click-right": "$HOME/.config/waybar/scripts/driftwm-win-action.sh close 3",
+    "on-click-middle": "$HOME/.config/waybar/scripts/driftwm-win-action.sh suspend 3"
+  },
+  "custom/win-4": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-windows.sh 4",
+    "return-type": "json",
+    "hide-empty-text": true,
+    "on-click": "$HOME/.config/waybar/scripts/driftwm-win-action.sh focus 4",
+    "on-click-right": "$HOME/.config/waybar/scripts/driftwm-win-action.sh close 4",
+    "on-click-middle": "$HOME/.config/waybar/scripts/driftwm-win-action.sh suspend 4"
+  },
+
+  "custom/stats": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-stats.sh",
+    "interval": 2000,
+    "return-type": "json",
+    "on-click": "$HOME/.local/bin/driftwm-settings-app"
+  },
+
+  // ---------------------------------------------------------------- центр: холст
+  "custom/canvas": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-canvas.sh",
+    "return-type": "json",
+    "on-click": "driftwm msg action zoom-to-fit",
+    "on-click-right": "driftwm msg zoom 1",
+    "on-click-middle": "driftwm msg camera 0 0",
+    "on-scroll-up": "driftwm msg action zoom-in",
+    "on-scroll-down": "driftwm msg action zoom-out"
+  },
+  "custom/home": {
+    "format": "⌂ 0,0",
+    "tooltip": true,
+    "tooltip-format": "Вернуться в центр холста (0, 0)\nПКМ — home-toggle (туда и обратно)",
+    "on-click": "driftwm msg camera 0 0",
+    "on-click-right": "driftwm msg action home-toggle"
+  },
+  "custom/bookmark-1": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-bookmark.sh 1",
+    "interval": 2000,
+    "return-type": "json",
+    "on-click": "driftwm msg action go-to-bookmark 1",
+    "on-click-right": "driftwm msg action set-bookmark 1"
+  },
+  "custom/bookmark-2": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-bookmark.sh 2",
+    "interval": 2000,
+    "return-type": "json",
+    "on-click": "driftwm msg action go-to-bookmark 2",
+    "on-click-right": "driftwm msg action set-bookmark 2"
+  },
+  "custom/bookmark-3": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-bookmark.sh 3",
+    "interval": 2000,
+    "return-type": "json",
+    "on-click": "driftwm msg action go-to-bookmark 3",
+    "on-click-right": "driftwm msg action set-bookmark 3"
+  },
+  "custom/bookmark-4": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-bookmark.sh 4",
+    "interval": 2000,
+    "return-type": "json",
+    "on-click": "driftwm msg action go-to-bookmark 4",
+    "on-click-right": "driftwm msg action set-bookmark 4"
+  },
+
+  // ---------------------------------------------------------------- справа
+  "custom/clock": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-clock.sh",
+    "interval": 10,
+    "return-type": "json"
+  },
+
+  "custom/screenshot": {
+    "format": "󰄀",
+    "tooltip": true,
+    "tooltip-format": "Скриншот области в буфер (slurp + grim)\nПКМ — весь экран\nSuper+Shift+S — то же с клавиатуры",
+    "on-click": "$HOME/.local/bin/driftwm-screenshot.sh region",
+    "on-click-right": "$HOME/.local/bin/driftwm-screenshot.sh full"
+  },
+
+  "custom/wallpaper": {
+    "format": "󰋩",
+    "tooltip": true,
+    "tooltip-format": "Обои: картинка или живое видео (mp4/webm)\nЛКМ — выбрать",
+    "on-click": "$HOME/.local/bin/driftwm-wallpaper.sh menu"
+  },
+
+  "custom/dnd": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-dnd.sh",
+    "interval": 1500,
+    "return-type": "json",
+    "on-click": "swaync-client -d -sw"
+  },
+
+  "custom/weather": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-weather.sh",
+    "interval": 300,
+    "return-type": "json"
+  },
+
+  "mpris": {
+    "format": "{player_icon} {dynamic}",
+    "format-paused": "{status_icon} {dynamic}",
+    "format-stopped": "",
+    "player-icons": { "default": "󰝚" },
+    "status-icons": { "paused": "󰏤", "playing": "󰐊" },
+    "dynamic-len": 30,
+    "max-length": 44,
+    "on-click": "playerctl play-pause",
+    "on-click-right": "playerctl next",
+    "on-click-middle": "playerctl previous"
+  },
+
+  "network": {
+    "format-wifi": "󰤨  {essid}",
+    "format-ethernet": "󰈀  {ifname}",
+    "format-linked": "󰈀  {ifname}",
+    "format-disconnected": "󰤭  offline",
+    "tooltip-format-wifi": "{essid}\nСигнал: {signalStrength}%\nIP: {ipaddr}\nЛКМ — меню Wi-Fi",
+    "tooltip-format-ethernet": "{ifname}\nIP: {ipaddr}\nЛКМ — меню Wi-Fi и сетей",
+    "tooltip-format-disconnected": "Нет сети\nЛКМ — меню Wi-Fi",
+    "on-click": "$HOME/.local/bin/driftwm-wifi.sh menu",
+    "on-click-right": "$HOME/.local/bin/driftwm-wifi.sh toggle"
+  },
+
+  "custom/bluetooth": {
+    "exec": "$HOME/.local/bin/driftwm-bluetooth.sh waybar",
+    "interval": 3000,
+    "return-type": "json",
+    "on-click": "$HOME/.local/bin/driftwm-bluetooth.sh menu",
+    "on-click-right": "$HOME/.local/bin/driftwm-bluetooth.sh toggle"
+  },
+
+  "tray": {
+    "icon-size": 15,
+    "spacing": 8
+  },
+
+  "custom/layout": {
+    "exec": "driftwm msg layout --short",
+    "interval": 1,
+    "format": "{}",
+    "tooltip": true,
+    "tooltip-format": "Раскладка клавиатуры\nЛКМ — переключить (Alt+Shift)",
+    "on-click": "driftwm msg action switch-layout next"
+  },
+
+  "custom/settings": {
+    "format": "󰒓",
+    "tooltip": true,
+    "tooltip-format": "Настройки системы (окно): внешний вид, обои, экран (разрешение/Гц), Wi-Fi, Bluetooth, звук, уведомления",
+    "on-click": "$HOME/.local/bin/driftwm-settings-app"
+  }
+}

@@ -1,0 +1,187 @@
+/* ==========================================================================
+   SwayNotificationCenter — Liquid Glass для driftwm
+   Полупрозрачные капсулы с глянцевым бликом, крупными скруглениями и
+   тонкой светлой кромкой — в тон верхней панели и окнам.
+   ========================================================================== */
+
+* {
+  font-family: "Inter", "JetBrainsMono Nerd Font", sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+  color: #f2f4ff;
+  outline: none;
+  text-shadow: 0 1px 2px rgba(0, 4, 18, 0.4);
+}
+
+/* --- Всплывающая карточка уведомления --- */
+.floating-notifications,
+.floating-notifications.background {
+  background: transparent;
+}
+
+.notification-row {
+  background: transparent;
+  outline: none;
+  margin: 8px 10px 0 10px;
+}
+
+.notification {
+  background-color: rgba(18, 20, 36, 0.76);
+  background-image: linear-gradient(180deg,
+      rgba(255, 255, 255, 0.22) 0%,
+      rgba(255, 255, 255, 0.06) 38%,
+      rgba(255, 255, 255, 0.02) 60%,
+      rgba(120, 160, 255, 0.10) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  border-radius: 22px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48),
+              inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+              0 16px 40px rgba(0, 0, 0, 0.5);
+  padding: 0;
+  margin: 0;
+}
+
+.notification-content {
+  padding: 13px 15px;
+  border-radius: 22px;
+  background: transparent;
+}
+
+.notification-default-action {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 22px;
+}
+
+.summary {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.time {
+  font-size: 11px;
+  color: #9aa3c4;
+  margin-right: 2px;
+}
+
+.body {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: #c3cbe8;
+}
+
+.notification image {
+  border-radius: 14px;
+}
+
+.close-button {
+  background: rgba(255, 255, 255, 0.10);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.25), rgba(255, 255, 255, 0.04));
+  color: #f2f4ff;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  margin: 8px;
+  padding: 4px;
+  min-width: 24px;
+  min-height: 24px;
+}
+.close-button:hover {
+  background: #f38ba8;
+  background-image: none;
+  color: #1e1e2e;
+}
+
+.notification-action,
+.notification-inline-reply {
+  background: rgba(255, 255, 255, 0.08);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.03));
+  color: #eef1fb;
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  border-radius: 999px;
+  padding: 6px 12px;
+  margin: 6px;
+}
+.notification-action:hover {
+  background: rgba(137, 180, 250, 0.30);
+}
+
+/* --- Центр уведомлений (панель справа) --- */
+.control-center {
+  background-color: rgba(16, 18, 34, 0.74);
+  background-image: linear-gradient(180deg,
+      rgba(255, 255, 255, 0.20) 0%,
+      rgba(255, 255, 255, 0.05) 30%,
+      rgba(255, 255, 255, 0.02) 65%,
+      rgba(120, 160, 255, 0.10) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  border-radius: 26px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.46),
+              inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+              0 20px 54px rgba(0, 0, 0, 0.55);
+  padding: 12px;
+}
+
+.control-center-list {
+  background: transparent;
+}
+
+.control-center .notification {
+  background-color: rgba(255, 255, 255, 0.06);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.02));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 18px;
+  margin: 6px 2px;
+}
+
+.widget-title {
+  margin: 6px 8px 8px 8px;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.widget-title > button {
+  background: rgba(255, 255, 255, 0.08);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.03));
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  border-radius: 999px;
+  padding: 5px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #dfe6ff;
+}
+.widget-title > button:hover {
+  background: rgba(137, 180, 250, 0.30);
+  color: #ffffff;
+}
+
+.widget-dnd {
+  margin: 4px 8px 8px 8px;
+  padding: 8px 12px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.06);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.02));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 13px;
+}
+
+.widget-dnd > switch {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+}
+.widget-dnd > switch:checked {
+  background: #89b4fa;
+}
+.widget-dnd > switch slider {
+  background: #ffffff;
+  border-radius: 999px;
+}
+
+.text-empty {
+  color: #9aa3c4;
+  font-size: 12.5px;
+  padding: 24px 8px;
+}

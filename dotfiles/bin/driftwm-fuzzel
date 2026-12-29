@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# driftwm-fuzzel — fuzzel только с конфигом driftwm (~/.config/driftwm-shell/fuzzel.ini).
+# Не трогает ~/.config/fuzzel/fuzzel.ini (если fuzzel использует KDE/другая сессия).
+exec fuzzel --config "$HOME/.config/driftwm-shell/fuzzel.ini" "$@"

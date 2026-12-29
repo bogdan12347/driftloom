@@ -1,0 +1,353 @@
+/* ==========================================================================
+   Настройки driftwm — Liquid Glass
+   Тёмное стекло, акцент из настроек (--accent), карточки-капсулы, плавные переключатели.
+   ========================================================================== */
+
+:root {
+  --accent: #89b4fa;
+  --accent-soft: rgba(137, 180, 250, 0.22);
+  --bg-1: rgba(15, 17, 32, 0.86);
+  --bg-2: rgba(10, 12, 24, 0.80);
+  --card: rgba(255, 255, 255, 0.055);
+  --card-hi: rgba(255, 255, 255, 0.16);
+  --line: rgba(255, 255, 255, 0.11);
+  --line-hi: rgba(255, 255, 255, 0.24);
+  --text: #f2f4ff;
+  --muted: #9aa3c4;
+  --ok: #a6e3a1;
+  --err: #f38ba8;
+  --warn: #f9e2af;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  height: 100%;
+  background: transparent;
+  color: var(--text);
+  font-family: "Inter", "JetBrainsMono Nerd Font", "DejaVu Sans", sans-serif;
+  font-size: 13.5px;
+  font-weight: 500;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+body {
+  background:
+    radial-gradient(1200px 700px at 85% -10%, rgba(137, 180, 250, 0.20), transparent 60%),
+    radial-gradient(900px 600px at -10% 110%, rgba(180, 140, 255, 0.18), transparent 60%),
+    linear-gradient(160deg, var(--bg-1), var(--bg-2));
+}
+
+#app {
+  display: flex;
+  height: 100vh;
+  border-radius: 22px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+/* ---------------- сайдбар ---------------- */
+.sidebar {
+  width: 236px;
+  flex: 0 0 236px;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 12px 12px 12px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.02) 40%, rgba(255, 255, 255, 0.03) 100%);
+  border-right: 1px solid var(--line);
+  -webkit-app-region: drag;
+}
+
+.brand { display: flex; align-items: center; gap: 11px; padding: 4px 8px 16px 8px; }
+.brand-logo {
+  width: 38px; height: 38px; border-radius: 13px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 19px; color: #fff;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.05)), var(--accent-soft);
+  border: 1px solid var(--line-hi);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 6px 18px rgba(0, 0, 0, 0.3);
+  text-shadow: 0 0 12px var(--accent);
+}
+.brand-name { font-size: 15px; font-weight: 800; letter-spacing: 0.2px; }
+.brand-sub { font-size: 11px; color: var(--muted); font-weight: 500; }
+
+.search-wrap {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0 4px 12px 4px; padding: 8px 12px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--line);
+  -webkit-app-region: no-drag;
+}
+.search-wrap .search-ico { color: var(--muted); font-size: 13px; }
+.search-wrap input {
+  flex: 1; background: transparent; border: none; outline: none;
+  color: var(--text); font-family: inherit; font-size: 13px;
+}
+.search-wrap input::placeholder { color: var(--muted); }
+
+#nav { display: flex; flex-direction: column; gap: 3px; overflow-y: auto; flex: 1; padding: 2px 4px; -webkit-app-region: no-drag; }
+.nav-item {
+  display: flex; align-items: center; gap: 11px;
+  width: 100%; text-align: left;
+  padding: 9px 12px; border-radius: 12px;
+  background: transparent; border: 1px solid transparent;
+  color: #cfd6f0; font-family: inherit; font-size: 13px; font-weight: 600;
+  cursor: pointer; transition: background 0.15s, color 0.15s;
+}
+.nav-item .ni { width: 18px; text-align: center; font-family: "JetBrainsMono Nerd Font", monospace; font-size: 14px; }
+.nav-item:hover { background: rgba(255, 255, 255, 0.07); color: #fff; }
+.nav-item.active {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.04)), var(--accent-soft);
+  border-color: var(--line-hi); color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+.nav-item.active .ni { color: var(--accent); }
+.nav-item.hidden { display: none; }
+
+.sidebar-foot {
+  display: flex; align-items: center; gap: 7px;
+  padding: 10px 10px 2px 10px; font-size: 11px; color: var(--muted);
+}
+.sidebar-foot .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+
+/* ---------------- контент ---------------- */
+main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+
+.topbar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 16px 22px 10px 24px;
+  -webkit-app-region: drag;
+}
+.topbar-title h1 { font-size: 20px; font-weight: 800; letter-spacing: 0.2px; }
+.topbar-title .sub { font-size: 12px; color: var(--muted); font-weight: 500; }
+.topbar-actions { display: flex; gap: 8px; -webkit-app-region: no-drag; }
+.icon-btn {
+  width: 32px; height: 32px; border-radius: 999px;
+  display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--line-hi); color: var(--text);
+  font-family: "JetBrainsMono Nerd Font", inherit; font-size: 13px; cursor: pointer;
+}
+.icon-btn:hover { background: rgba(255, 255, 255, 0.22); color: #fff; }
+#btn-close:hover { background: rgba(243, 139, 168, 0.75); border-color: rgba(243, 139, 168, 0.8); }
+
+.content { flex: 1; overflow-y: auto; padding: 6px 22px 26px 24px; scrollbar-width: thin; }
+.content::-webkit-scrollbar { width: 8px; }
+.content::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 8px; }
+
+.page { display: none; flex-direction: column; gap: 14px; }
+.page.active { display: flex; }
+
+.card {
+  background-color: var(--card);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.04) 32%, rgba(255, 255, 255, 0.01) 100%);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 16px 18px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 10px 28px rgba(0, 0, 0, 0.22);
+}
+.card.hidden { display: none; }
+.card-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+.card-head h2 { font-size: 14.5px; font-weight: 800; }
+.muted { color: var(--muted); font-size: 12px; font-weight: 500; }
+.card.notice { display: flex; gap: 10px; align-items: flex-start; font-size: 12.5px; color: #cfd6f0; }
+.card.notice .ni { font-family: "JetBrainsMono Nerd Font", monospace; font-size: 16px; color: var(--accent); margin-top: 1px; }
+code {
+  font-family: "JetBrainsMono Nerd Font", monospace; font-size: 11.5px;
+  background: rgba(0, 0, 0, 0.28); border: 1px solid var(--line);
+  padding: 1px 6px; border-radius: 7px; color: #dfe6ff;
+}
+
+/* строки настроек */
+.row {
+  display: flex; align-items: center; justify-content: space-between; gap: 18px;
+  padding: 10px 2px; border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.card > .row:first-of-type, .card-head + .row { border-top: none; }
+.row.hidden { display: none; }
+.row-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.row-label b { font-size: 13px; font-weight: 600; }
+.row-label span { font-size: 11.5px; color: var(--muted); }
+.row-ctl { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+.val { min-width: 46px; text-align: right; font-family: "JetBrainsMono Nerd Font", monospace; font-size: 11.5px; color: #cfd6f0; }
+
+/* слайдеры */
+input[type="range"] {
+  -webkit-appearance: none; appearance: none;
+  width: 190px; height: 6px; border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent) var(--p, 50%), rgba(255, 255, 255, 0.14) var(--p, 50%));
+  outline: none; cursor: pointer;
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 16px; height: 16px; border-radius: 50%;
+  background: linear-gradient(180deg, #ffffff, #cfd6f0);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45), 0 0 0 4px var(--accent-soft);
+}
+
+/* переключатели */
+.switch { position: relative; display: inline-block; width: 44px; height: 26px; cursor: pointer; }
+.switch input { display: none; }
+.switch span {
+  position: absolute; inset: 0; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12); border: 1px solid var(--line-hi);
+  transition: background 0.18s, border-color 0.18s;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+.switch span::after {
+  content: ""; position: absolute; top: 2px; left: 2px;
+  width: 20px; height: 20px; border-radius: 50%;
+  background: linear-gradient(180deg, #ffffff, #d8def5);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+  transition: transform 0.18s;
+}
+.switch input:checked + span { background: var(--accent); border-color: rgba(255, 255, 255, 0.35); }
+.switch input:checked + span::after { transform: translateX(18px); }
+.switch input:disabled + span { opacity: 0.45; cursor: not-allowed; }
+
+/* кнопки */
+.btn {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 8px 14px; border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.20), rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--line-hi); color: var(--text);
+  font-family: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 6px 16px rgba(0, 0, 0, 0.22);
+  transition: background 0.15s, transform 0.1s;
+}
+.btn:hover { background: linear-gradient(180deg, rgba(255, 255, 255, 0.30), rgba(255, 255, 255, 0.08)); }
+.btn:active { transform: scale(0.98); }
+.btn.ghost { background: rgba(255, 255, 255, 0.05); box-shadow: none; }
+.btn.primary { background: linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.06)), var(--accent); color: #0d1022; border-color: rgba(255, 255, 255, 0.4); }
+.btn.danger { background: rgba(243, 139, 168, 0.22); border-color: rgba(243, 139, 168, 0.5); color: #ffd9e3; }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn.small { padding: 6px 11px; font-size: 11.5px; }
+.btn-row { display: flex; flex-wrap: wrap; gap: 9px; }
+.btn-row.right { justify-content: flex-end; margin-top: 16px; }
+
+.text-input {
+  background: rgba(0, 0, 0, 0.25); border: 1px solid var(--line); border-radius: 11px;
+  padding: 8px 12px; color: var(--text); outline: none;
+  font-family: "JetBrainsMono Nerd Font", "Inter", monospace; font-size: 12.5px;
+  min-width: 150px;
+}
+.text-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+.badge {
+  display: inline-block; padding: 4px 10px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08); border: 1px solid var(--line);
+  font-family: "JetBrainsMono Nerd Font", monospace; font-size: 11.5px; color: #dfe6ff;
+}
+.badge.ok { background: rgba(166, 227, 161, 0.16); border-color: rgba(166, 227, 161, 0.4); color: #c9f2c4; }
+.badge.err { background: rgba(243, 139, 168, 0.16); border-color: rgba(243, 139, 168, 0.4); color: #ffc9d6; }
+.badge.warn { background: rgba(249, 226, 175, 0.14); border-color: rgba(249, 226, 175, 0.35); color: #fbe7b8; }
+
+/* свайпы акцента */
+.swatches { display: flex; gap: 9px; flex-wrap: wrap; padding: 4px 2px 10px 2px; }
+.swatch {
+  width: 30px; height: 30px; border-radius: 50%; cursor: pointer;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 2px 4px rgba(255, 255, 255, 0.4), 0 4px 10px rgba(0, 0, 0, 0.35);
+  transition: transform 0.12s, border-color 0.12s;
+}
+.swatch:hover { transform: scale(1.1); }
+.swatch.active { border-color: #fff; box-shadow: 0 0 0 3px var(--accent-soft), 0 4px 10px rgba(0, 0, 0, 0.35); }
+input[type="color"] {
+  -webkit-appearance: none; appearance: none; width: 34px; height: 30px;
+  border: none; border-radius: 10px; background: transparent; cursor: pointer; padding: 0;
+}
+
+/* галерея обоев */
+.wall-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 10px; padding: 6px 2px 12px 2px; }
+.wall-item {
+  position: relative; border-radius: 14px; overflow: hidden; cursor: pointer;
+  border: 1px solid var(--line); background: rgba(0, 0, 0, 0.25);
+  height: 82px; display: flex; align-items: center; justify-content: center;
+  transition: transform 0.12s, border-color 0.12s;
+}
+.wall-item:hover { transform: translateY(-2px); border-color: var(--line-hi); }
+.wall-item.active { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.wall-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.wall-item .wall-ico { font-family: "JetBrainsMono Nerd Font", monospace; font-size: 26px; color: #dfe6ff; }
+.wall-item .wall-name {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 5px 7px;
+  font-size: 10.5px; background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.72));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.wall-item .wall-tag {
+  position: absolute; top: 6px; right: 6px; font-size: 9.5px; padding: 2px 6px;
+  border-radius: 999px; background: rgba(0, 0, 0, 0.55); border: 1px solid var(--line-hi);
+  font-family: "JetBrainsMono Nerd Font", monospace;
+}
+.wall-item .wall-cur {
+  position: absolute; top: 6px; left: 6px; font-size: 11px; color: var(--accent);
+  text-shadow: 0 0 8px var(--accent);
+}
+
+/* списки сетей / устройств */
+.list { display: flex; flex-direction: column; gap: 7px; margin-top: 8px; }
+.item {
+  display: flex; align-items: center; gap: 12px;
+  padding: 9px 12px; border-radius: 14px;
+  background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.item .ico { width: 22px; text-align: center; font-family: "JetBrainsMono Nerd Font", monospace; font-size: 16px; color: #cfd6f0; }
+.item .ico.on { color: var(--accent); }
+.item .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.item .name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item .meta { font-size: 11px; color: var(--muted); }
+.item.current { border-color: var(--accent-soft); background: linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.02)), var(--accent-soft); }
+.empty { padding: 12px 4px; color: var(--muted); font-size: 12.5px; }
+
+/* выбор разрешения / частоты */
+.display-card .selects { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
+.field { display: flex; flex-direction: column; gap: 5px; min-width: 150px; }
+.field label { font-size: 11.5px; color: var(--muted); }
+select {
+  -webkit-appearance: none; appearance: none;
+  background: rgba(0, 0, 0, 0.28) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6'><path d='M0 0l5 6 5-6z' fill='%23cfd6f0'/></svg>") no-repeat right 11px center;
+  border: 1px solid var(--line); border-radius: 11px; color: var(--text);
+  padding: 8px 30px 8px 12px; font-family: inherit; font-size: 12.5px; font-weight: 600;
+  outline: none; cursor: pointer;
+}
+select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+select option { background: #161a2e; color: #eef1fb; }
+
+.info-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+.info-cell { padding: 10px 12px; border-radius: 13px; background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(255, 255, 255, 0.07); }
+.info-cell .k { font-size: 11px; color: var(--muted); }
+.info-cell .v { font-size: 13px; font-weight: 700; margin-top: 2px; font-family: "JetBrainsMono Nerd Font", "Inter", monospace; word-break: break-word; }
+
+/* тост */
+.toast {
+  position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 20px);
+  padding: 10px 18px; border-radius: 999px;
+  background: rgba(16, 18, 34, 0.94);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--line-hi); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+  font-size: 12.5px; font-weight: 600; opacity: 0; pointer-events: none;
+  transition: opacity 0.2s, transform 0.2s; z-index: 50; max-width: 70%;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.error { border-color: rgba(243, 139, 168, 0.55); color: #ffd9e3; }
+
+/* модалка пароля */
+.modal-backdrop {
+  position: fixed; inset: 0; background: rgba(4, 6, 14, 0.55);
+  display: flex; align-items: center; justify-content: center; z-index: 60;
+}
+.modal-backdrop.hidden { display: none; }
+.modal {
+  width: 360px; max-width: 86%; padding: 20px 22px; border-radius: 22px;
+  background-color: rgba(20, 22, 40, 0.96);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--line-hi); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+}
+.modal h2 { font-size: 16px; font-weight: 800; margin-bottom: 6px; }
+.modal p { margin-bottom: 12px; }
+.modal .text-input { width: 100%; margin-bottom: 4px; }

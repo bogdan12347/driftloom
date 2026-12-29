@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Настройки driftwm</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-logo">✦</div>
+      <div class="brand-text">
+        <div class="brand-name">driftwm</div>
+        <div class="brand-sub">Настройки системы</div>
+      </div>
+    </div>
+    <div class="search-wrap">
+      <span class="search-ico">󰍉</span>
+      <input id="search" type="text" placeholder="Поиск настроек…" autocomplete="off" spellcheck="false">
+    </div>
+    <nav id="nav">
+      <button class="nav-item" data-page="appearance"><span class="ni">󰏘</span>Внешний вид</button>
+      <button class="nav-item" data-page="display"><span class="ni">󰍹</span>Экран</button>
+      <button class="nav-item" data-page="wifi"><span class="ni">󰤨</span>Wi-Fi и сеть</button>
+      <button class="nav-item" data-page="bluetooth"><span class="ni">󰂯</span>Bluetooth</button>
+      <button class="nav-item" data-page="audio"><span class="ni">󰕾</span>Звук</button>
+      <button class="nav-item" data-page="notifications"><span class="ni">󰂚</span>Уведомления</button>
+      <button class="nav-item" data-page="keyboard"><span class="ni">󰌌</span>Клавиатура</button>
+      <button class="nav-item" data-page="system"><span class="ni">󰒓</span>Система</button>
+    </nav>
+    <div class="sidebar-foot">
+      <span class="dot"></span> driftwm <span id="ver-driftwm">…</span>
+    </div>
+  </aside>
+
+  <main>
+    <header class="topbar">
+      <div class="topbar-title">
+        <h1 id="page-title">Внешний вид</h1>
+        <span id="page-sub" class="sub">Обои, акцент, стекло и окна</span>
+      </div>
+      <div class="topbar-actions">
+        <button class="icon-btn" id="btn-refresh" title="Обновить состояние">󰑓</button>
+        <button class="icon-btn" id="btn-close" title="Закрыть">✕</button>
+      </div>
+    </header>
+    <div class="content" id="content">
+      <!-- Внешний вид -->
+      <section class="page" data-page="appearance">
+        <div class="card">
+          <div class="card-head"><h2>Акцентный цвет</h2><span class="muted">цвет стекла, закладок и лаунчера</span></div>
+          <div class="swatches" id="swatches"></div>
+          <div class="row">
+            <div class="row-label"><b>Свой цвет</b><span>HEX, например #89b4fa</span></div>
+            <div class="row-ctl"><input id="accent-custom" type="color" value="#89b4fa"><code id="accent-hex">#89b4fa</code></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Обои</h2><span class="muted">картинка или живое видео (mp4 / webm)</span></div>
+          <div class="row">
+            <div class="row-label"><b>Сейчас</b><span id="wall-current">—</span></div>
+            <div class="row-ctl">
+              <button class="btn" id="wall-pick-image">󰋩 Картинка…</button>
+              <button class="btn" id="wall-pick-video">󰕧 Видео…</button>
+              <button class="btn ghost" id="wall-opendir">󰉋 Папка</button>
+            </div>
+          </div>
+          <div class="wall-grid" id="wall-grid"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Окна и эффекты</h2><span class="muted">driftwm · config.toml</span></div>
+          <div class="row">
+            <div class="row-label"><b>Скругление окон</b><span>corner_radius, px</span></div>
+            <div class="row-ctl"><input type="range" id="wm-corner" min="0" max="32" step="1"><span class="val" id="v-wm-corner"></span></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Прозрачность активного окна</b><span>opacity_focused</span></div>
+            <div class="row-ctl"><input type="range" id="wm-op-f" min="0.4" max="1" step="0.01"><span class="val" id="v-wm-op-f"></span></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Прозрачность неактивного окна</b><span>opacity</span></div>
+            <div class="row-ctl"><input type="range" id="wm-op" min="0.4" max="1" step="0.01"><span class="val" id="v-wm-op"></span></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Размытие фона окон</b><span>blur — Liquid Glass</span></div>
+            <div class="row-ctl"><label class="switch"><input type="checkbox" id="wm-blur"><span></span></label></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Сила размытия</b><span>blur_radius · чем больше, тем мягче</span></div>
+            <div class="row-ctl"><input type="range" id="wm-blur-r" min="1" max="10" step="1"><span class="val" id="v-wm-blur-r"></span></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Скорость анимаций</b><span>animation_speed: меньше — плавнее</span></div>
+            <div class="row-ctl"><input type="range" id="wm-anim" min="0.05" max="1" step="0.01"><span class="val" id="v-wm-anim"></span></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Фокус следует за курсором</b><span>focus_follows_mouse</span></div>
+            <div class="row-ctl"><label class="switch"><input type="checkbox" id="wm-follow"><span></span></label></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Прилипание окон</b><span>snap.enabled</span></div>
+            <div class="row-ctl"><label class="switch"><input type="checkbox" id="wm-snap"><span></span></label></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Верхняя панель</h2><span class="muted">Liquid Glass · Waybar</span></div>
+          <div class="row">
+            <div class="row-label"><b>Прозрачность стекла</b><span>фон капсул панели</span></div>
+            <div class="row-ctl"><input type="range" id="wb-alpha" min="0.1" max="0.95" step="0.01"><span class="val" id="v-wb-alpha"></span></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Скругление капсул</b><span>999 = пилюля</span></div>
+            <div class="row-ctl"><input type="range" id="wb-radius" min="14" max="999" step="1"><span class="val" id="v-wb-radius"></span></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Высота панели</b><span>px</span></div>
+            <div class="row-ctl"><input type="range" id="wb-height" min="32" max="60" step="1"><span class="val" id="v-wb-height"></span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Экран -->
+      <section class="page" data-page="display">
+        <div class="card notice" id="display-note">
+          <span class="ni">󰍹</span>
+          <div>Разрешение и частота обновления берутся из EDID монитора (<code>edid-decode</code>),
+          масштаб — из <code>[[outputs]]</code> driftwm. Изменения применяются сразу (reload-config).</div>
+        </div>
+        <div id="display-cards"></div>
+      </section>
+
+      <!-- Wi-Fi -->
+      <section class="page" data-page="wifi">
+        <div class="card" id="wifi-card"></div>
+      </section>
+
+      <!-- Bluetooth -->
+      <section class="page" data-page="bluetooth">
+        <div class="card" id="bt-card"></div>
+      </section>
+
+      <!-- Звук -->
+      <section class="page" data-page="audio">
+        <div class="card" id="audio-card"></div>
+      </section>
+
+      <!-- Уведомления -->
+      <section class="page" data-page="notifications">
+        <div class="card" id="notif-card"></div>
+      </section>
+
+      <!-- Клавиатура -->
+      <section class="page" data-page="keyboard">
+        <div class="card">
+          <div class="card-head"><h2>Раскладка клавиатуры</h2><span class="muted">input.keyboard · XKB</span></div>
+          <div class="row">
+            <div class="row-label"><b>Раскладки</b><span>через запятую по порядку: <code>us,ru</code>; первая — основная</span></div>
+            <div class="row-ctl"><input type="text" id="kb-layout" class="text-input" placeholder="us,ru" spellcheck="false"><button class="btn" id="kb-apply">Применить</button></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Хоткеи не зависят от раскладки</b><span>Super-комбинации работают и в русской раскладке</span></div>
+            <div class="row-ctl"><label class="switch"><input type="checkbox" id="kb-indep"><span></span></label></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Переключение раскладки</b><span>тап Alt+Shift (или клик по «ru/us» в панели)</span></div>
+            <div class="row-ctl"><span class="badge">Alt + Shift</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Система -->
+      <section class="page" data-page="system">
+        <div class="card" id="sys-card"></div>
+        <div class="card">
+          <div class="card-head"><h2>Действия</h2><span class="muted">обслуживание сессии</span></div>
+          <div class="btn-row">
+            <button class="btn" data-sys="restart_bar">󰑓 Перезапустить панель</button>
+            <button class="btn" data-sys="reload_config">󰒲 Перечитать конфиг driftwm</button>
+            <button class="btn" data-sys="open_config_dir">󰉋 Папка config.toml</button>
+            <button class="btn" data-sys="lock">󰌾 Заблокировать экран</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <div id="modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <h2 id="modal-title">Пароль Wi-Fi</h2>
+      <p id="modal-text" class="muted"></p>
+      <input type="password" id="modal-input" class="text-input" placeholder="Пароль сети" autocomplete="off">
+      <div class="btn-row right">
+        <button class="btn ghost" id="modal-cancel">Отмена</button>
+        <button class="btn primary" id="modal-ok">Подключиться</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

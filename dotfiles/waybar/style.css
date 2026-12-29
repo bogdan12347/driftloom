@@ -1,0 +1,309 @@
+/* ==========================================================================
+   Waybar — Liquid Glass для driftwm
+   Капсулы-«острова» из жидкого стекла: полупрозрачная тёмная база, глянцевый
+   блик сверху, тонкая светлая кромка, мягкая тень. Слева — окна и статистика,
+   в центре — навигация по холсту, справа — системные модули.
+   ========================================================================== */
+
+* {
+  font-family: "Inter", "JetBrainsMono Nerd Font", "Symbols Nerd Font", sans-serif;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f2f4ff;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  min-height: 0;
+  text-shadow: 0 1px 2px rgba(0, 4, 18, 0.45);
+}
+
+window#waybar {
+  background: transparent;
+  color: #f2f4ff;
+}
+
+.modules-left,
+.modules-center,
+.modules-right {
+  background: transparent;
+  padding: 0;
+  margin: 0;
+}
+
+/* ---------- Жидкое стекло: общий стиль капсулы -------------------------- */
+#custom-launcher,
+#custom-win-1,
+#custom-win-2,
+#custom-win-3,
+#custom-win-4,
+#custom-stats,
+.modules-center,
+#custom-clock,
+#custom-screenshot,
+#custom-wallpaper,
+#custom-dnd,
+#custom-weather,
+#mpris,
+#network,
+#custom-bluetooth,
+#tray,
+#custom-layout,
+#custom-settings {
+  background-color: rgba(18, 20, 36, 0.42);
+  background-image: linear-gradient(180deg,
+      rgba(255, 255, 255, 0.26) 0%,
+      rgba(255, 255, 255, 0.09) 38%,
+      rgba(255, 255, 255, 0.02) 60%,
+      rgba(120, 160, 255, 0.12) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  border-radius: 999px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.52),
+              inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+              inset 0 0 14px rgba(255, 255, 255, 0.05),
+              0 8px 22px rgba(0, 0, 0, 0.38);
+  padding: 0 12px;
+  margin: 4px 3px;
+  min-height: 30px;
+}
+
+/* ---------- Слева: лаунчер и окна --------------------------------------- */
+#custom-launcher {
+  font-size: 14px;
+  padding: 0 11px;
+  color: #ffffff;
+}
+#custom-launcher:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+}
+
+#custom-win-1 {
+  padding: 0 14px;
+  color: #ffffff;
+}
+#custom-win-1.focused {
+  border-color: rgba(255, 255, 255, 0.38);
+  background-color: rgba(30, 34, 58, 0.50);
+}
+#custom-win-2,
+#custom-win-3,
+#custom-win-4 {
+  padding: 0 11px;
+  font-size: 11.5px;
+  color: #d5dcf6;
+}
+#custom-win-1:hover,
+#custom-win-2:hover,
+#custom-win-3:hover,
+#custom-win-4:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+  color: #ffffff;
+}
+
+/* ---------- Статистика: CPU / RAM / температура (или диск) -------------- */
+#custom-stats {
+  font-family: "JetBrainsMono Nerd Font", monospace;
+  font-size: 11.5px;
+  letter-spacing: 0.1px;
+  padding: 0 13px;
+  color: #e4e9ff;
+  text-shadow: none;
+}
+#custom-stats:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+}
+
+/* ---------- Центр: навигация по холсту driftwm -------------------------- */
+.modules-center {
+  padding: 0 5px;
+}
+
+#custom-canvas,
+#custom-home,
+#custom-bookmark-1,
+#custom-bookmark-2,
+#custom-bookmark-3,
+#custom-bookmark-4 {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 999px;
+  margin: 2px 1px;
+  padding: 0 10px;
+  min-height: 26px;
+  text-shadow: none;
+}
+
+#custom-canvas {
+  font-family: "JetBrainsMono Nerd Font", monospace;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  color: #e6ebff;
+  padding: 0 12px;
+}
+#custom-canvas:hover,
+#custom-home:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+#custom-canvas.overview {
+  background-color: rgba(137, 180, 250, 0.28);
+  color: #eaf1ff;
+}
+#custom-canvas.offline {
+  color: #9aa3bf;
+}
+
+#custom-home {
+  font-family: "JetBrainsMono Nerd Font", "Inter", monospace;
+  font-size: 11.5px;
+  color: #bec6e4;
+  padding: 0 11px;
+}
+
+#custom-bookmark-1,
+#custom-bookmark-2,
+#custom-bookmark-3,
+#custom-bookmark-4 {
+  font-family: "JetBrainsMono Nerd Font", monospace;
+  font-size: 11px;
+  font-weight: 700;
+  min-width: 20px;
+  padding: 0 9px;
+  color: #a7b0cf;
+}
+#custom-bookmark-1:hover,
+#custom-bookmark-2:hover,
+#custom-bookmark-3:hover,
+#custom-bookmark-4:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+#custom-bookmark-1.active,
+#custom-bookmark-2.active,
+#custom-bookmark-3.active,
+#custom-bookmark-4.active {
+  background-color: rgba(137, 180, 250, 0.92);
+  color: #0d1022;
+  text-shadow: none;
+}
+#custom-bookmark-1.offline,
+#custom-bookmark-2.offline,
+#custom-bookmark-3.offline,
+#custom-bookmark-4.offline {
+  color: #8a93b2;
+}
+
+/* ---------- Справа: часы, действия, погода, медиа, сеть --------------- */
+#custom-clock {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  padding: 0 14px;
+  color: #ffffff;
+}
+#custom-clock:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+}
+
+#custom-screenshot,
+#custom-wallpaper,
+#custom-dnd,
+#custom-settings,
+#custom-layout {
+  font-family: "JetBrainsMono Nerd Font", monospace;
+  font-size: 13px;
+  padding: 0 11px;
+}
+#custom-wallpaper,
+#custom-settings {
+  font-size: 13.5px;
+}
+#custom-screenshot:hover,
+#custom-wallpaper:hover,
+#custom-dnd:hover,
+#custom-settings:hover,
+#custom-layout:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+}
+#custom-dnd.dnd {
+  color: #ff9db0;
+  border-color: rgba(255, 157, 176, 0.5);
+  background-color: rgba(255, 143, 163, 0.14);
+}
+#custom-dnd.on {
+  color: #dfe6ff;
+}
+
+#custom-weather {
+  font-size: 12.5px;
+  padding: 0 14px;
+  color: #eef3ff;
+}
+#custom-weather.off {
+  color: #9aa3bf;
+}
+
+#mpris {
+  padding: 0 13px;
+  font-size: 12px;
+  color: #eef3ff;
+}
+#mpris.paused {
+  color: #aeb8d8;
+}
+
+#network,
+#custom-bluetooth {
+  font-size: 12.5px;
+  padding: 0 12px;
+  color: #e9eeff;
+}
+#network:hover,
+#custom-bluetooth:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+}
+#network.disconnected,
+#custom-bluetooth.off {
+  color: #9aa3bf;
+}
+#custom-bluetooth.connected {
+  color: #bfe7ff;
+  border-color: rgba(150, 210, 255, 0.45);
+}
+
+#tray {
+  padding: 0 9px;
+  min-width: 0;
+}
+#tray > .passive {
+  -gtk-icon-effect: dim;
+}
+#tray > .needs-attention {
+  -gtk-icon-effect: highlight;
+}
+
+#custom-layout {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  padding: 0 10px;
+  color: #cdd5f2;
+}
+
+/* ---------- Подсказки -------------------------------------------------- */
+tooltip {
+  background-color: rgba(16, 18, 32, 0.95);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.02) 45%, rgba(120, 160, 255, 0.08) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 16px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+tooltip label {
+  padding: 8px 10px;
+  color: #eef1fb;
+  font-size: 12px;
+  font-weight: 500;
+  text-shadow: none;
+}

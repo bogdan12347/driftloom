@@ -1,0 +1,4756 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  setup_drift.sh — driftwm + Liquid Glass дотфайлы (Waybar, fuzzel, kitty,
+#  swaync) и настройки: Wi-Fi, Bluetooth, обои (картинка или живое видео).
+#  Дистрибутив: Arch Linux. Запускать ОТ ОБЫЧНОГО ПОЛЬЗОВАТЕЛЯ (не root).
+#
+#  Что делает:
+#    1) ставит пакеты из официальных репозиториев (pacman);
+#    2) ставит driftwm и mpvpaper из AUR (paru/yay, иначе git + makepkg);
+#    3) раскладывает конфиги в ~/.config/{driftwm,waybar,fuzzel,kitty,swaync};
+#    4) ставит скрипты в ~/.local/bin и ярлык «Настройки driftwm»;
+#    5) рисует обои ~/Pictures/wallpapers/drift-macos.png из SVG;
+#    6) включает seatd, bluetooth, NetworkManager, русскую локаль;
+#    7) проверяет конфиг: driftwm --check-config.
+#
+#  Флаги:
+#    --no-packages   не ставить пакеты и driftwm/mpvpaper, только конфиги
+#    --no-services   не трогать systemd-сервисы и локаль
+#    --network-manager  переключить сеть на NetworkManager (отключить systemd-networkd);
+#                    нужно для Wi-Fi-меню, по умолчанию сеть не трогается
+#    --no-backup     не делать .bak-копии существующих файлов
+#    --dest DIR      другой корень для конфигов (по умолчанию ~/.config)
+#    -h, --help      эта справка
+# =============================================================================
+set -euo pipefail
+
+WITH_PACKAGES=1
+WITH_SERVICES=1
+SWITCH_NETWORK=0
+BACKUP=1
+DEST="${XDG_CONFIG_HOME:-$HOME/.config}"
+PICTURES="${XDG_PICTURES_DIR:-$HOME/Pictures}/wallpapers"
+LOCALBIN="$HOME/.local/bin"
+APPS="$HOME/.local/share/applications"
+STAMP="$(date +%Y%m%d-%H%M%S)"
+
+log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+ok()   { printf '\033[1;32m  ✓\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m  !\033[0m %s\n' "$*" >&2; }
+die()  { printf '\033[1;31mОшибка:\033[0m %s\n' "$*" >&2; exit 1; }
+
+usage() {
+  sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-packages) WITH_PACKAGES=0 ;;
+    --no-services) WITH_SERVICES=0 ;;
+    --network-manager) SWITCH_NETWORK=1 ;;
+    --no-backup)   BACKUP=0 ;;
+    --dest)        [ $# -ge 2 ] || die "--dest требует путь"; DEST="$2"; shift ;;
+    -h|--help)     usage; exit 0 ;;
+    *)             die "Неизвестный аргумент: $1 (см. --help)" ;;
+  esac
+  shift
+done
+
+[ "$(id -u)" -eq 0 ] && die "Запустите скрипт от обычного пользователя, не от root."
+command -v pacman >/dev/null 2>&1 || die "pacman не найден — скрипт рассчитан на Arch Linux."
+
+if [ "$(id -u)" -eq 0 ]; then SUDO=""; else SUDO="sudo"; fi
+
+# -----------------------------------------------------------------------------
+#  Вспомогательная запись файла: stdin -> путь, с бэкапом старого файла
+# -----------------------------------------------------------------------------
+write_file() {
+  local path="$1" mode="${2:-644}" tmp
+  tmp="$(mktemp)"
+  cat > "$tmp"
+  if [ -f "$path" ] && ! cmp -s "$tmp" "$path"; then
+    if [ "$BACKUP" -eq 1 ]; then
+      local bak="${path}.bak.${STAMP}"
+      cp -p "$path" "$bak"
+      warn "Старый файл сохранён: $bak"
+    fi
+  fi
+  install -Dm"$mode" "$tmp" "$path"
+  rm -f "$tmp"
+  ok "$path"
+}
+
+# -----------------------------------------------------------------------------
+#  1. Пакеты
+# -----------------------------------------------------------------------------
+if [ "$WITH_PACKAGES" -eq 1 ]; then
+  log "Установка пакетов из официальных репозиториев…"
+  PKGS=(
+    # driftwm и сборка из AUR
+    base-devel git rust cargo pkgconf meson ninja
+    libdisplay-info libinput libxkbcommon seatd mesa wayland wayland-protocols
+    # окружение и Liquid Glass
+    waybar fuzzel kitty swaync swaybg swaylock
+    xwayland-satellite xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk
+    grim slurp wl-clipboard cliphist
+    playerctl brightnessctl networkmanager wireplumber pipewire pipewire-pulse pipewire-alsa
+    polkit-gnome bluez bluez-utils zenity mpv
+    python-gobject webkit2gtk-4.1 edid-decode libdrm
+    # шрифты, иконки, утилиты
+    ttf-jetbrains-mono-nerd inter-font adwaita-fonts adwaita-icon-theme
+    jq librsvg libnotify curl
+  )
+  $SUDO pacman -S --needed --noconfirm "${PKGS[@]}"
+
+  # seatd — бэкенд libseat для запуска driftwm с TTY без logind-сессии
+  if command -v systemctl >/dev/null 2>&1; then
+    $SUDO systemctl enable --now seatd 2>/dev/null || warn "seatd: не удалось включить (systemd недоступен?)"
+  fi
+  if ! id -nG "$USER" | tr ' ' '\n' | grep -qx seat; then
+    $SUDO usermod -aG seat "$USER" && warn "Пользователь $USER добавлен в группу seat — нужен перезаход в сессию."
+  fi
+
+  # driftwm: paru/yay, иначе — AUR-репозиторий + makepkg
+  if command -v driftwm >/dev/null 2>&1; then
+    ok "driftwm уже установлен: $(driftwm --version 2>/dev/null | head -1)"
+  elif command -v paru >/dev/null 2>&1; then
+    log "Установка driftwm из AUR через paru…"
+    paru -S --needed --noconfirm driftwm
+  elif command -v yay >/dev/null 2>&1; then
+    log "Установка driftwm из AUR через yay…"
+    yay -S --needed --noconfirm driftwm
+  else
+    log "Установка driftwm из AUR (git + makepkg)…"
+    BUILD="$(mktemp -d)"
+    trap 'rm -rf "$BUILD"' EXIT
+    git clone --depth 1 https://aur.archlinux.org/driftwm.git "$BUILD/driftwm"
+    ( cd "$BUILD/driftwm" && makepkg -si --noconfirm )
+  fi
+  command -v driftwm >/dev/null 2>&1 || die "driftwm так и не установился."
+  ok "driftwm: $(driftwm --version | head -1)"
+
+  # mpvpaper — живые видео-обои (AUR)
+  if command -v mpvpaper >/dev/null 2>&1; then
+    ok "mpvpaper уже установлен"
+  elif command -v paru >/dev/null 2>&1; then
+    log "Установка mpvpaper из AUR через paru…"
+    paru -S --needed --noconfirm mpvpaper || warn "mpvpaper: не удалось установить — живые обои будут недоступны."
+  elif command -v yay >/dev/null 2>&1; then
+    log "Установка mpvpaper из AUR через yay…"
+    yay -S --needed --noconfirm mpvpaper || warn "mpvpaper: не удалось установить — живые обои будут недоступны."
+  else
+    log "Сборка mpvpaper из AUR (git + makepkg)…"
+    BUILD="$(mktemp -d)"
+    trap 'rm -rf "$BUILD"' EXIT
+    git clone --depth 1 https://aur.archlinux.org/mpvpaper.git "$BUILD/mpvpaper"
+    ( cd "$BUILD/mpvpaper" && makepkg -si --noconfirm ) || warn "mpvpaper: сборка не удалась — живые обои будут недоступны."
+    rm -rf "$BUILD"
+  fi
+else
+  log "Пакеты пропущены (--no-packages)."
+fi
+
+# -----------------------------------------------------------------------------
+#  2. Конфиги и скрипты
+# -----------------------------------------------------------------------------
+log "Раскладываю конфиги в $DEST, скрипты в $LOCALBIN …"
+
+write_file "${DEST}/driftwm/config.toml" 644 <<'EOF_DRIFTWM_TOML'
+# ============================================================================
+#  driftwm — бесконечный холст в стиле macOS
+#  Проверка: driftwm --check-config
+#  Ключи и значения соответствуют config.reference.toml driftwm 0.24.x
+# ============================================================================
+
+# Mod = Super. В окне поверх другого рабочего стола driftwm сам заменит его на Alt.
+mod_key = "super"
+
+focus_follows_mouse = false
+focus_placement = "center"
+window_placement = "auto"
+
+# Автозапуск: верхняя Liquid Glass панель (с русской локалью для часов),
+# центр уведомлений и обои из настроек (картинка swaybg или живое видео mpvpaper).
+# Скрипт обоев читает ~/.config/driftwm-shell/wallpaper.conf.
+autostart = [
+  "LANG=ru_RU.UTF-8 waybar",
+  "swaync",
+  "~/.local/bin/driftwm-wallpaper.sh apply",
+]
+
+[session]
+suspend_on_close = false
+restore_windows = true
+restore_camera = true
+restore_bookmarks = true
+
+[env]
+# Приложения, запущенные driftwm, видят эти переменные.
+# @HOME@ подставляется установщиком setup_drift.sh в домашний каталог.
+TERMINAL = "kitty"
+LAUNCHER = "@HOME@/.local/bin/driftwm-fuzzel"
+# kitty в driftwm читает свой конфиг из ~/.config/driftwm-shell/kitty, а не из
+# ~/.config/kitty — тема driftwm не попадает в KDE и наоборот.
+KITTY_CONFIG_DIRECTORY = "@HOME@/.config/driftwm-shell/kitty"
+
+# --- Изоляция от KDE/Plasma (если стоят рядом) ---
+# Темы, шрифты и платформенные темы Plasma не попадают в приложения driftwm:
+# GTK-приложения получают тёмную Adwaita вместо темы из kde-gtk-config,
+# Qt-приложения — Fusion вместо Breeze/kde-platformtheme.
+XDG_CURRENT_DESKTOP = "driftwm"
+XDG_SESSION_DESKTOP = "driftwm"
+XDG_MENU_PREFIX = ""
+KDE_FULL_SESSION = ""
+KDE_SESSION_VERSION = ""
+KDE_SESSION_UID = ""
+GTK_THEME = "Adwaita:dark"
+QT_QPA_PLATFORMTHEME = "generic"
+QT_STYLE_OVERRIDE = "Fusion"
+
+# ---------------------------------------------------------------------------
+# Холст: бесконечный, с якорями-«столами» по углам и в центре.
+# ---------------------------------------------------------------------------
+[canvas]
+size = "infinite"
+void = false
+
+[navigation]
+home = [0, 0]
+# Пять опорных точек: центр + четыре угла виртуальных «столов».
+# Их показывают Overview (zoom-to-fit) и focus-nearest.
+anchors = [[0, 0], [-1750, 1750], [1750, 1750], [1750, -1750], [-1750, -1750]]
+trackpad_speed = 1.5
+mouse_speed = 1.0
+drift = 0.65              # инерция после свайпа/броска (0 — выкл., 1 — максимум)
+camera_speed = 0.18       # плавность полёта камеры (меньше — мягче)
+nudge_step = 24
+resize_step = 24
+pan_step = 120.0
+auto_navigate_on_close = true
+auto_navigate_on_click = false
+
+[navigation.bookmarks]
+# Закладки-«столы» (canvas px, Y вверх). Кнопки 1–4 есть в верхней панели.
+"1" = [-1750, 1750]
+"2" = [1750, 1750]
+"3" = [1750, -1750]
+"4" = [-1750, -1750]
+
+[navigation.edge_pan]
+zone = 90.0
+speed_min = 4.0
+speed_max = 10.0
+cursor_pan = false
+cursor_zone = 20.0
+latency_ms = 120
+
+[zoom]
+min = "fit"
+max = 4.0
+step = 1.12               # шаг зума с клавиатуры (1.12 = +12%)
+trackpad_speed = 1.1
+mouse_speed = 1.5         # колесо мыши над холстом
+fit_padding = 96.0
+reset_on_new_window = false
+reset_on_activation = true
+interact_min = 0.5
+
+[snap]
+enabled = true
+gap = 16.0                # зазор между примагниченными окнами
+outer_gap = 16.0          # зазор до края экрана и панели
+distance = 28.0
+break_force = 36.0
+corners = true
+centers = false
+
+# ---------------------------------------------------------------------------
+# Окна в стиле macOS: крупные скругления, тонкая светлая рамка, тень,
+# полупрозрачность и размытие фона.
+# ---------------------------------------------------------------------------
+[decorations]
+bg_color = "#1b1d2e"          # фон собственной полосы заголовка driftwm
+fg_color = "#eef1fb"
+corner_radius = 22            # Liquid Glass: крупные скругления
+shadow = true
+title_bar_height = 34
+font = "Inter"
+font_size = 12
+font_weight = "semibold"
+title_align = "center"
+default_mode = "client"       # терминалы скрывают заголовок правилом ниже
+border_width = 1
+border_color = "#ffffff1c"          # неактивное окно: тонкая светлая кромка
+border_color_focused = "#ffffff4d"  # активное окно: глянцевый кант
+opacity = 0.87
+opacity_focused = 0.94
+blur = true
+
+[effects]
+blur_radius = 5
+blur_strength = 1.35
+animate_blur_fps = 20
+animation_speed = 0.32
+animation_scale = 0.95
+
+# ---------------------------------------------------------------------------
+# Фон: его рисует программа обоев (swaybg — картинка, mpvpaper — видео),
+# сам driftwm фон не рисует (type = "none"). Скрипт обоев — ~/.local/bin/driftwm-wallpaper.sh.
+# Чистый фон без сетки и точек.
+# ---------------------------------------------------------------------------
+[background]
+type = "none"
+
+# Виртуальный монитор QEMU с virtio-vga-gl: EDID отдаёт 640x480 первым
+# режимом, поэтому задаём 1920x1080@60 явно. На реальном железе имя монитора
+# другое — посмотрите `driftwm msg state` → outputs[].name и поправьте.
+[[outputs]]
+name = "Virtual-1"
+mode = "1920x1080@60"
+scale = 1.0
+
+[cursor]
+theme = "Adwaita"
+size = 24
+
+[input.keyboard]
+layout = "us,ru"
+repeat_rate = 25
+repeat_delay = 200
+layout_independent = true   # Super-хоткеи работают и в русской раскладке
+num_lock = true
+caps_lock = false
+
+[input.trackpad]
+tap_to_click = true
+natural_scroll = true
+tap_and_drag = true
+accel_speed = 0.0
+accel_profile = "adaptive"
+disable_while_typing = true
+enable = true
+
+[input.mouse]
+accel_speed = 0.0
+accel_profile = "flat"
+natural_scroll = false
+left_handed = false
+
+[xwayland]
+enabled = true
+path = "xwayland-satellite"
+
+# ---------------------------------------------------------------------------
+# Горячие клавиши (дополняют и переопределяют стандартные)
+# ---------------------------------------------------------------------------
+[keybindings]
+# --- Программы (Spotlight и терминал как в macOS) ---
+"mod+space" = "exec @HOME@/.local/bin/driftwm-fuzzel"   # Spotlight (fuzzel, конфиг driftwm)
+"mod+d" = "exec @HOME@/.local/bin/driftwm-fuzzel"       # дубль для привычки
+"mod+return" = "exec kitty"         # терминал
+"mod+shift+r" = "reload-config"     # перечитать config.toml
+# --- Раскладка: тап Alt+Shift ---
+"alt+shift" = "switch-layout next"
+# --- Панорамирование холста: Super+Alt+стрелки (плавный pan-viewport) ---
+"mod+alt+up" = "pan-viewport up"
+"mod+alt+down" = "pan-viewport down"
+"mod+alt+left" = "pan-viewport left"
+"mod+alt+right" = "pan-viewport right"
+# --- Зум: Super+= / Super+- / Super+0 (в конфиге по умолчанию уже есть) ---
+# --- Обзор: Super+W (zoom-to-fit), Super+Shift+W (кластер окна) ---
+# --- Центр/дом: Super+A (home-toggle), Super+C (center-window) ---
+# --- Закладки: Super+1..4 (перейти), Super+Shift+1..4 (сохранить) ---
+# --- Скриншот области в буфер обмена (как Cmd+Shift+4) ---
+"mod+shift+s" = "spawn grim -g \"$(slurp -d)\" - | wl-copy"
+
+# ---------------------------------------------------------------------------
+# Правила окон: «стеклянные» терминалы без заголовка
+# ---------------------------------------------------------------------------
+[[window_rules]]
+app_id = "kitty"
+decoration = "minimal"
+opacity = 0.82
+blur = true
+corner_radius = 22
+border_width = 1
+border_color = "#ffffff1a"
+border_color_focused = "#ffffff4d"
+shadow = true
+
+[[window_rules]]
+app_id = "foot"
+decoration = "minimal"
+opacity = 0.84
+blur = true
+corner_radius = 22
+border_width = 1
+border_color = "#ffffff1a"
+border_color_focused = "#ffffff45"
+shadow = true
+
+[[window_rules]]
+app_id = "driftwm-settings"
+decoration = "minimal"
+opacity = 0.92
+blur = true
+corner_radius = 22
+border_width = 1
+border_color = "#ffffff1a"
+border_color_focused = "#ffffff4d"
+shadow = true
+size = [1140, 760]
+EOF_DRIFTWM_TOML
+
+write_file "${DEST}/waybar/config.jsonc" 644 <<'EOF_WAYBAR_CONFIG'
+// Waybar — liquid-glass панель в духе референса (капсулы, тёмное стекло).
+// Слева — ✦ + активное окно + остальные открытые окна + статистика;
+// в центре — навигация по холсту driftwm (координаты/зум, домой 0,0, закладки 1–4);
+// справа — часы, скриншот, обои, уведомления, погода, медиа, сеть/Wi-Fi, Bluetooth,
+// трей, раскладка, настройки.
+// Зависимости: driftwm, jq, fuzzel, kitty, nmcli (NetworkManager), bluetoothctl (bluez),
+// mpvpaper/swaybg, grim/slurp/wl-copy, curl, zenity, JetBrainsMono Nerd Font, Inter.
+{
+  "layer": "top",
+  "position": "top",
+  "height": 40,
+  "spacing": 2,
+  "margin-top": 8,
+  "margin-left": 12,
+  "margin-right": 12,
+
+  "modules-left": ["custom/launcher", "custom/win-1", "custom/win-2", "custom/win-3", "custom/win-4", "custom/stats"],
+  "modules-center": ["custom/canvas", "custom/home", "custom/bookmark-1", "custom/bookmark-2", "custom/bookmark-3", "custom/bookmark-4"],
+  "modules-right": ["custom/clock", "custom/screenshot", "custom/wallpaper", "custom/dnd", "custom/weather", "mpris", "network", "custom/bluetooth", "tray", "custom/layout", "custom/settings"],
+
+  // ---------------------------------------------------------------- слева
+  "custom/launcher": {
+    "format": "✦",
+    "tooltip": true,
+    "tooltip-format": "Spotlight (fuzzel) · Super+Space",
+    "on-click": "$HOME/.local/bin/driftwm-fuzzel"
+  },
+
+  // Слот 1 — активное окно (app + заголовок), слоты 2–4 — остальные окна.
+  "custom/win-1": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-windows.sh 1",
+    "return-type": "json",
+    "hide-empty-text": true,
+    "on-click": "$HOME/.config/waybar/scripts/driftwm-win-action.sh focus 1",
+    "on-click-right": "$HOME/.config/waybar/scripts/driftwm-win-action.sh close 1",
+    "on-click-middle": "$HOME/.config/waybar/scripts/driftwm-win-action.sh suspend 1"
+  },
+  "custom/win-2": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-windows.sh 2",
+    "return-type": "json",
+    "hide-empty-text": true,
+    "on-click": "$HOME/.config/waybar/scripts/driftwm-win-action.sh focus 2",
+    "on-click-right": "$HOME/.config/waybar/scripts/driftwm-win-action.sh close 2",
+    "on-click-middle": "$HOME/.config/waybar/scripts/driftwm-win-action.sh suspend 2"
+  },
+  "custom/win-3": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-windows.sh 3",
+    "return-type": "json",
+    "hide-empty-text": true,
+    "on-click": "$HOME/.config/waybar/scripts/driftwm-win-action.sh focus 3",
+    "on-click-right": "$HOME/.config/waybar/scripts/driftwm-win-action.sh close 3",
+    "on-click-middle": "$HOME/.config/waybar/scripts/driftwm-win-action.sh suspend 3"
+  },
+  "custom/win-4": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-windows.sh 4",
+    "return-type": "json",
+    "hide-empty-text": true,
+    "on-click": "$HOME/.config/waybar/scripts/driftwm-win-action.sh focus 4",
+    "on-click-right": "$HOME/.config/waybar/scripts/driftwm-win-action.sh close 4",
+    "on-click-middle": "$HOME/.config/waybar/scripts/driftwm-win-action.sh suspend 4"
+  },
+
+  "custom/stats": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-stats.sh",
+    "interval": 2000,
+    "return-type": "json",
+    "on-click": "$HOME/.local/bin/driftwm-settings-app"
+  },
+
+  // ---------------------------------------------------------------- центр: холст
+  "custom/canvas": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-canvas.sh",
+    "return-type": "json",
+    "on-click": "driftwm msg action zoom-to-fit",
+    "on-click-right": "driftwm msg zoom 1",
+    "on-click-middle": "driftwm msg camera 0 0",
+    "on-scroll-up": "driftwm msg action zoom-in",
+    "on-scroll-down": "driftwm msg action zoom-out"
+  },
+  "custom/home": {
+    "format": "⌂ 0,0",
+    "tooltip": true,
+    "tooltip-format": "Вернуться в центр холста (0, 0)\nПКМ — home-toggle (туда и обратно)",
+    "on-click": "driftwm msg camera 0 0",
+    "on-click-right": "driftwm msg action home-toggle"
+  },
+  "custom/bookmark-1": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-bookmark.sh 1",
+    "interval": 2000,
+    "return-type": "json",
+    "on-click": "driftwm msg action go-to-bookmark 1",
+    "on-click-right": "driftwm msg action set-bookmark 1"
+  },
+  "custom/bookmark-2": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-bookmark.sh 2",
+    "interval": 2000,
+    "return-type": "json",
+    "on-click": "driftwm msg action go-to-bookmark 2",
+    "on-click-right": "driftwm msg action set-bookmark 2"
+  },
+  "custom/bookmark-3": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-bookmark.sh 3",
+    "interval": 2000,
+    "return-type": "json",
+    "on-click": "driftwm msg action go-to-bookmark 3",
+    "on-click-right": "driftwm msg action set-bookmark 3"
+  },
+  "custom/bookmark-4": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-bookmark.sh 4",
+    "interval": 2000,
+    "return-type": "json",
+    "on-click": "driftwm msg action go-to-bookmark 4",
+    "on-click-right": "driftwm msg action set-bookmark 4"
+  },
+
+  // ---------------------------------------------------------------- справа
+  "custom/clock": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-clock.sh",
+    "interval": 10,
+    "return-type": "json"
+  },
+
+  "custom/screenshot": {
+    "format": "󰄀",
+    "tooltip": true,
+    "tooltip-format": "Скриншот области в буфер (slurp + grim)\nПКМ — весь экран\nSuper+Shift+S — то же с клавиатуры",
+    "on-click": "$HOME/.local/bin/driftwm-screenshot.sh region",
+    "on-click-right": "$HOME/.local/bin/driftwm-screenshot.sh full"
+  },
+
+  "custom/wallpaper": {
+    "format": "󰋩",
+    "tooltip": true,
+    "tooltip-format": "Обои: картинка или живое видео (mp4/webm)\nЛКМ — выбрать",
+    "on-click": "$HOME/.local/bin/driftwm-wallpaper.sh menu"
+  },
+
+  "custom/dnd": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-dnd.sh",
+    "interval": 1500,
+    "return-type": "json",
+    "on-click": "swaync-client -d -sw"
+  },
+
+  "custom/weather": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-weather.sh",
+    "interval": 300,
+    "return-type": "json"
+  },
+
+  "mpris": {
+    "format": "{player_icon} {dynamic}",
+    "format-paused": "{status_icon} {dynamic}",
+    "format-stopped": "",
+    "player-icons": { "default": "󰝚" },
+    "status-icons": { "paused": "󰏤", "playing": "󰐊" },
+    "dynamic-len": 30,
+    "max-length": 44,
+    "on-click": "playerctl play-pause",
+    "on-click-right": "playerctl next",
+    "on-click-middle": "playerctl previous"
+  },
+
+  "network": {
+    "format-wifi": "󰤨  {essid}",
+    "format-ethernet": "󰈀  {ifname}",
+    "format-linked": "󰈀  {ifname}",
+    "format-disconnected": "󰤭  offline",
+    "tooltip-format-wifi": "{essid}\nСигнал: {signalStrength}%\nIP: {ipaddr}\nЛКМ — меню Wi-Fi",
+    "tooltip-format-ethernet": "{ifname}\nIP: {ipaddr}\nЛКМ — меню Wi-Fi и сетей",
+    "tooltip-format-disconnected": "Нет сети\nЛКМ — меню Wi-Fi",
+    "on-click": "$HOME/.local/bin/driftwm-wifi.sh menu",
+    "on-click-right": "$HOME/.local/bin/driftwm-wifi.sh toggle"
+  },
+
+  "custom/bluetooth": {
+    "exec": "$HOME/.local/bin/driftwm-bluetooth.sh waybar",
+    "interval": 3000,
+    "return-type": "json",
+    "on-click": "$HOME/.local/bin/driftwm-bluetooth.sh menu",
+    "on-click-right": "$HOME/.local/bin/driftwm-bluetooth.sh toggle"
+  },
+
+  "tray": {
+    "icon-size": 15,
+    "spacing": 8
+  },
+
+  "custom/layout": {
+    "exec": "driftwm msg layout --short",
+    "interval": 1,
+    "format": "{}",
+    "tooltip": true,
+    "tooltip-format": "Раскладка клавиатуры\nЛКМ — переключить (Alt+Shift)",
+    "on-click": "driftwm msg action switch-layout next"
+  },
+
+  "custom/settings": {
+    "format": "󰒓",
+    "tooltip": true,
+    "tooltip-format": "Настройки системы (окно): внешний вид, обои, экран (разрешение/Гц), Wi-Fi, Bluetooth, звук, уведомления",
+    "on-click": "$HOME/.local/bin/driftwm-settings-app"
+  }
+}
+EOF_WAYBAR_CONFIG
+
+write_file "${DEST}/waybar/style.css" 644 <<'EOF_WAYBAR_CSS'
+/* ==========================================================================
+   Waybar — Liquid Glass для driftwm
+   Капсулы-«острова» из жидкого стекла: полупрозрачная тёмная база, глянцевый
+   блик сверху, тонкая светлая кромка, мягкая тень. Слева — окна и статистика,
+   в центре — навигация по холсту, справа — системные модули.
+   ========================================================================== */
+
+* {
+  font-family: "Inter", "JetBrainsMono Nerd Font", "Symbols Nerd Font", sans-serif;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f2f4ff;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  min-height: 0;
+  text-shadow: 0 1px 2px rgba(0, 4, 18, 0.45);
+}
+
+window#waybar {
+  background: transparent;
+  color: #f2f4ff;
+}
+
+.modules-left,
+.modules-center,
+.modules-right {
+  background: transparent;
+  padding: 0;
+  margin: 0;
+}
+
+/* ---------- Жидкое стекло: общий стиль капсулы -------------------------- */
+#custom-launcher,
+#custom-win-1,
+#custom-win-2,
+#custom-win-3,
+#custom-win-4,
+#custom-stats,
+.modules-center,
+#custom-clock,
+#custom-screenshot,
+#custom-wallpaper,
+#custom-dnd,
+#custom-weather,
+#mpris,
+#network,
+#custom-bluetooth,
+#tray,
+#custom-layout,
+#custom-settings {
+  background-color: rgba(18, 20, 36, 0.42);
+  background-image: linear-gradient(180deg,
+      rgba(255, 255, 255, 0.26) 0%,
+      rgba(255, 255, 255, 0.09) 38%,
+      rgba(255, 255, 255, 0.02) 60%,
+      rgba(120, 160, 255, 0.12) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  border-radius: 999px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.52),
+              inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+              inset 0 0 14px rgba(255, 255, 255, 0.05),
+              0 8px 22px rgba(0, 0, 0, 0.38);
+  padding: 0 12px;
+  margin: 4px 3px;
+  min-height: 30px;
+}
+
+/* ---------- Слева: лаунчер и окна --------------------------------------- */
+#custom-launcher {
+  font-size: 14px;
+  padding: 0 11px;
+  color: #ffffff;
+}
+#custom-launcher:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+}
+
+#custom-win-1 {
+  padding: 0 14px;
+  color: #ffffff;
+}
+#custom-win-1.focused {
+  border-color: rgba(255, 255, 255, 0.38);
+  background-color: rgba(30, 34, 58, 0.50);
+}
+#custom-win-2,
+#custom-win-3,
+#custom-win-4 {
+  padding: 0 11px;
+  font-size: 11.5px;
+  color: #d5dcf6;
+}
+#custom-win-1:hover,
+#custom-win-2:hover,
+#custom-win-3:hover,
+#custom-win-4:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+  color: #ffffff;
+}
+
+/* ---------- Статистика: CPU / RAM / температура (или диск) -------------- */
+#custom-stats {
+  font-family: "JetBrainsMono Nerd Font", monospace;
+  font-size: 11.5px;
+  letter-spacing: 0.1px;
+  padding: 0 13px;
+  color: #e4e9ff;
+  text-shadow: none;
+}
+#custom-stats:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+}
+
+/* ---------- Центр: навигация по холсту driftwm -------------------------- */
+.modules-center {
+  padding: 0 5px;
+}
+
+#custom-canvas,
+#custom-home,
+#custom-bookmark-1,
+#custom-bookmark-2,
+#custom-bookmark-3,
+#custom-bookmark-4 {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 999px;
+  margin: 2px 1px;
+  padding: 0 10px;
+  min-height: 26px;
+  text-shadow: none;
+}
+
+#custom-canvas {
+  font-family: "JetBrainsMono Nerd Font", monospace;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  color: #e6ebff;
+  padding: 0 12px;
+}
+#custom-canvas:hover,
+#custom-home:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+#custom-canvas.overview {
+  background-color: rgba(137, 180, 250, 0.28);
+  color: #eaf1ff;
+}
+#custom-canvas.offline {
+  color: #9aa3bf;
+}
+
+#custom-home {
+  font-family: "JetBrainsMono Nerd Font", "Inter", monospace;
+  font-size: 11.5px;
+  color: #bec6e4;
+  padding: 0 11px;
+}
+
+#custom-bookmark-1,
+#custom-bookmark-2,
+#custom-bookmark-3,
+#custom-bookmark-4 {
+  font-family: "JetBrainsMono Nerd Font", monospace;
+  font-size: 11px;
+  font-weight: 700;
+  min-width: 20px;
+  padding: 0 9px;
+  color: #a7b0cf;
+}
+#custom-bookmark-1:hover,
+#custom-bookmark-2:hover,
+#custom-bookmark-3:hover,
+#custom-bookmark-4:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+#custom-bookmark-1.active,
+#custom-bookmark-2.active,
+#custom-bookmark-3.active,
+#custom-bookmark-4.active {
+  background-color: rgba(137, 180, 250, 0.92);
+  color: #0d1022;
+  text-shadow: none;
+}
+#custom-bookmark-1.offline,
+#custom-bookmark-2.offline,
+#custom-bookmark-3.offline,
+#custom-bookmark-4.offline {
+  color: #8a93b2;
+}
+
+/* ---------- Справа: часы, действия, погода, медиа, сеть --------------- */
+#custom-clock {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  padding: 0 14px;
+  color: #ffffff;
+}
+#custom-clock:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+}
+
+#custom-screenshot,
+#custom-wallpaper,
+#custom-dnd,
+#custom-settings,
+#custom-layout {
+  font-family: "JetBrainsMono Nerd Font", monospace;
+  font-size: 13px;
+  padding: 0 11px;
+}
+#custom-wallpaper,
+#custom-settings {
+  font-size: 13.5px;
+}
+#custom-screenshot:hover,
+#custom-wallpaper:hover,
+#custom-dnd:hover,
+#custom-settings:hover,
+#custom-layout:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+}
+#custom-dnd.dnd {
+  color: #ff9db0;
+  border-color: rgba(255, 157, 176, 0.5);
+  background-color: rgba(255, 143, 163, 0.14);
+}
+#custom-dnd.on {
+  color: #dfe6ff;
+}
+
+#custom-weather {
+  font-size: 12.5px;
+  padding: 0 14px;
+  color: #eef3ff;
+}
+#custom-weather.off {
+  color: #9aa3bf;
+}
+
+#mpris {
+  padding: 0 13px;
+  font-size: 12px;
+  color: #eef3ff;
+}
+#mpris.paused {
+  color: #aeb8d8;
+}
+
+#network,
+#custom-bluetooth {
+  font-size: 12.5px;
+  padding: 0 12px;
+  color: #e9eeff;
+}
+#network:hover,
+#custom-bluetooth:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+}
+#network.disconnected,
+#custom-bluetooth.off {
+  color: #9aa3bf;
+}
+#custom-bluetooth.connected {
+  color: #bfe7ff;
+  border-color: rgba(150, 210, 255, 0.45);
+}
+
+#tray {
+  padding: 0 9px;
+  min-width: 0;
+}
+#tray > .passive {
+  -gtk-icon-effect: dim;
+}
+#tray > .needs-attention {
+  -gtk-icon-effect: highlight;
+}
+
+#custom-layout {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  padding: 0 10px;
+  color: #cdd5f2;
+}
+
+/* ---------- Подсказки -------------------------------------------------- */
+tooltip {
+  background-color: rgba(16, 18, 32, 0.95);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.02) 45%, rgba(120, 160, 255, 0.08) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 16px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+tooltip label {
+  padding: 8px 10px;
+  color: #eef1fb;
+  font-size: 12px;
+  font-weight: 500;
+  text-shadow: none;
+}
+EOF_WAYBAR_CSS
+
+write_file "${DEST}/waybar/scripts/driftwm-canvas.sh" 755 <<'EOF_WAYBAR_CANVAS'
+#!/usr/bin/env bash
+# Waybar: живой статус холста driftwm — координаты камеры, зум, фокус.
+# Строки JSON читаются waybar непрерывно (return-type: json, без interval).
+set -u
+
+emit() {
+  jq -nc --arg text "$1" --arg tooltip "$2" --arg class "$3" \
+    '{text: $text, tooltip: $tooltip, class: $class}'
+}
+
+while :; do
+  if ! driftwm msg --json state >/dev/null 2>&1; then
+    emit "◎ driftwm…" "driftwm не запущен" "offline"
+    sleep 5
+    continue
+  fi
+
+  # subscribe печатает состояние на каждое изменение (и каждый кадр при движении).
+  driftwm msg --json subscribe 2>/dev/null | jq -c --unbuffered '
+    .State as $s
+    | ([ $s.windows[]? | select(.is_focused) ][0]) as $w
+    | {
+        text: ("◎ "
+               + (($s.camera[0] | round | tostring)) + ", "
+               + (($s.camera[1] | round | tostring))
+               + "  ·  " + (($s.zoom * 100 | round | tostring)) + "%"),
+        tooltip: (
+          "Холст driftwm\n"
+          + "Камера: \($s.camera[0] | round), \($s.camera[1] | round)\n"
+          + "Зум: \($s.zoom * 100 | round)%\n"
+          + "Окон: \($s.windows | length)\n"
+          + (if $w then "Фокус: \($w.app_id // "?") — \($w.title // "")\n"
+             else "Фокус: —\n" end)
+          + "Раскладка: \($s.layout // $s.layout_short // "—")\n\n"
+          + "ЛКМ — обзор (zoom-to-fit) · ПКМ — 100%\n"
+          + "Колесо — зум · СКМ — в центр (0, 0)"
+        ),
+        class: (if $s.zoom < 0.999 then "overview" else "normal" end)
+      }'
+  sleep 1
+done
+EOF_WAYBAR_CANVAS
+
+write_file "${DEST}/waybar/scripts/driftwm-bookmark.sh" 755 <<'EOF_WAYBAR_BOOKMARK'
+#!/usr/bin/env bash
+# Waybar: кнопка-закладка N холста driftwm.
+# Активна (class=active), если эта закладка сейчас ближе всего к центру экрана.
+set -u
+n="${1:?usage: driftwm-bookmark.sh N}"
+tip="Закладка ${n}
+ЛКМ — перейти · ПКМ — сохранить текущую позицию"
+
+if ! state="$(driftwm msg --json state 2>/dev/null)"; then
+  jq -nc --arg n "$n" --arg tip "$tip" \
+    '{text: $n, tooltip: $tip, class: "offline"}'
+  exit 0
+fi
+
+active="$(printf '%s' "$state" | jq -r '(.Ok.State // .).active_bookmark // empty')"
+if [ "$active" = "$n" ]; then
+  cls="active"
+  extra="
+● сейчас в кадре"
+else
+  cls="idle"
+  extra=""
+fi
+
+jq -nc --arg n "$n" --arg tip "$tip$extra" --arg cls "$cls" \
+  '{text: $n, tooltip: $tip, class: $cls}'
+EOF_WAYBAR_BOOKMARK
+
+write_file "${DEST}/waybar/scripts/driftwm-windows.sh" 755 <<'EOF_WAYBAR_WINDOWS'
+#!/usr/bin/env bash
+# driftwm-windows.sh — Waybar: слот открытого окна driftwm.
+# $1 = 1..4: слот 1 — активное окно (app + заголовок), 2..4 — остальные окна.
+# Печатает JSON-строки непрерывно через `driftwm msg --json subscribe`.
+set -u
+slot="${1:-1}"
+
+if ! driftwm msg --json state >/dev/null 2>&1; then
+  jq -nc '{text: "", tooltip: "", class: "empty"}'
+  exit 0
+fi
+
+driftwm msg --json subscribe 2>/dev/null | jq -c --unbuffered --argjson n "$slot" '
+  def appicon:
+    if . == null then "󰣆"
+    elif . == "kitty" then "󰄛"
+    elif . == "foot" then "󰞷"
+    elif . == "firefox" or . == "librewolf" then "󰈹"
+    elif . == "chromium" or . == "google-chrome" then "󰊯"
+    elif . == "fuzzel" then "󰀵"
+    elif . == "org.gnome.Nautilus" then "󰉋"
+    elif . == "mpv" then "󰕧"
+    elif . == "swaync" then "󰂚"
+    else "󰣆" end;
+  def clip($s; $w): if ($s | length) > $w then ($s[0:$w - 1] + "…") else $s end;
+  .State as $s
+  | ($s.windows // []) as $w
+  | ($w[$n - 1]) as $win
+  | if $win == null then
+      {text: "", tooltip: "", class: "empty"}
+    else
+      ($win.app_id // "") as $raw_app
+      | (if $raw_app == "" then "window" else $raw_app end) as $app
+      | ($win.title // "") as $title
+      | (if $win.suspended then "󰏤 " else "" end) as $susp
+      | {
+          text: (
+            if $n == 1 then
+              $susp + ($app | appicon) + "  " + $app + "  ·  " + clip($title; 34)
+            else
+              $susp + ($app | appicon) + "  " + $app
+            end
+          ),
+          tooltip: (
+            (if $n == 1 then "Активное окно\n" else "Окно\n" end)
+            + "Приложение: \($app)\n"
+            + (if $title != "" then "Заголовок: \($title)\n" else "" end)
+            + (if $win.suspended then "Свёрнуто в stand-in — клик запустит приложение\n" else "" end)
+            + "ID: \($win.id)\nЛКМ — перейти к окну · ПКМ — закрыть · СКМ — свернуть в stand-in"
+          ),
+          class: (if $n == 1 and $win.is_focused then "focused" else "other" end)
+        }
+    end'
+EOF_WAYBAR_WINDOWS
+
+write_file "${DEST}/waybar/scripts/driftwm-win-action.sh" 755 <<'EOF_WAYBAR_WINACTION'
+#!/usr/bin/env bash
+# driftwm-win-action.sh — действие по клику на слот окна в Waybar.
+# $1 = focus | close | suspend ; $2 = номер слота 1..4 (как в driftwm-windows.sh)
+set -u
+action="${1:-focus}"
+n="${2:-1}"
+
+state="$(driftwm msg --json state 2>/dev/null)" || exit 0
+id="$(printf '%s' "$state" | jq -r --argjson n "$n" '(.Ok.State.windows // [])[$n - 1].id // empty')"
+susp="$(printf '%s' "$state" | jq -r --argjson n "$n" '(.Ok.State.windows // [])[$n - 1].suspended // false')"
+[ -n "$id" ] || exit 0
+
+case "$action" in
+  focus)
+    if [ "$susp" = true ]; then driftwm msg relaunch --id "$id" >/dev/null 2>&1
+    else driftwm msg focus --id "$id" >/dev/null 2>&1; fi
+    ;;
+  close)   driftwm msg close --id "$id" >/dev/null 2>&1 ;;
+  suspend) driftwm msg suspend --id "$id" >/dev/null 2>&1 ;;
+esac
+EOF_WAYBAR_WINACTION
+
+write_file "${DEST}/waybar/scripts/driftwm-stats.sh" 755 <<'EOF_WAYBAR_STATS'
+#!/usr/bin/env bash
+# driftwm-stats.sh — Waybar: CPU %, RAM %, температура (или диск %, если датчиков нет).
+set -u
+json() { jq -nc --arg text "$1" --arg tooltip "$2" --arg class "$3" \
+  '{text: $text, tooltip: $tooltip, class: $class}'; }
+
+read_cpu() { awk '/^cpu /{t=0; for (i=2; i<=NF; i++) t+=$i; print t, $5+$6}' /proc/stat; }
+read -r t1 i1 < <(read_cpu)
+sleep 0.25
+read -r t2 i2 < <(read_cpu)
+dt=$((t2 - t1)); di=$((i2 - i1))
+if [ "$dt" -gt 0 ]; then cpu=$(( 100 * (dt - di) / dt )); else cpu=0; fi
+
+mem_total=$(awk '/^MemTotal:/{print $2}' /proc/meminfo)
+mem_avail=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
+if [ "${mem_total:-0}" -gt 0 ]; then ram=$(( 100 * (mem_total - mem_avail) / mem_total )); else ram=0; fi
+
+temp=""
+for z in /sys/class/thermal/thermal_zone*/temp /sys/class/hwmon/hwmon*/temp1_input; do
+  [ -r "$z" ] || continue
+  v="$(cat "$z" 2>/dev/null || true)"
+  case "$v" in ''|*[!0-9-]*) continue ;; esac
+  if [ "$v" -gt 1000 ]; then temp=$(( v / 1000 )); break; fi
+done
+
+disk="$(df --output=pcent / 2>/dev/null | tr -dc '0-9')"
+if [ -n "$temp" ]; then
+  third="󰔏 ${temp}°"; thirdtip="Температура: ${temp}°C"
+else
+  third="󰋊 ${disk:-0}%"; thirdtip="Диск /: ${disk:-0}% (датчиков температуры в ВМ нет)"
+fi
+
+json "󰻠 ${cpu}%  󰍛 ${ram}%  ${third}" \
+  "CPU: ${cpu}%
+RAM: ${ram}% ($(( (mem_total - mem_avail) / 1024 )) из $(( mem_total / 1024 )) МБ)
+${thirdtip}
+ЛКМ — обои и настройки" "stats"
+EOF_WAYBAR_STATS
+
+write_file "${DEST}/waybar/scripts/driftwm-weather.sh" 755 <<'EOF_WAYBAR_WEATHER'
+#!/usr/bin/env bash
+# driftwm-weather.sh — Waybar: текущая погода (Open-Meteo, без ключа API).
+# Город/координаты — в ~/.config/driftwm-shell/weather.conf (LAT=... LON=... CITY=...).
+set -u
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/driftwm-shell/weather.conf"
+LAT="${WEATHER_LAT:-52.2869}"; LON="${WEATHER_LON:-104.2797}"; CITY="${WEATHER_CITY:-Иркутск}"
+[ -f "$CONF" ] && . "$CONF"
+
+CACHE="${XDG_RUNTIME_DIR:-/tmp}/driftwm-weather.json"
+TTL=1200
+now=$(date +%s)
+mtime=$(stat -c %Y "$CACHE" 2>/dev/null || echo 0)
+if [ ! -s "$CACHE" ] || [ $(( now - mtime )) -ge $TTL ]; then
+  new="$(curl -fsS -m 7 "https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&current=temperature_2m,weather_code,is_day&timezone=auto" 2>/dev/null || true)"
+  if [ -n "$new" ] && printf '%s' "$new" | jq -e '.current.temperature_2m' >/dev/null 2>&1; then
+    printf '%s' "$new" > "$CACHE"
+  fi
+fi
+
+data="$(cat "$CACHE" 2>/dev/null || true)"
+if [ -z "$data" ]; then
+  jq -nc --arg t "󰖐  —°C" --arg tip "Погода недоступна (нужен интернет)" --arg c "off" \
+    '{text: $t, tooltip: $tip, class: $c}'
+  exit 0
+fi
+
+temp="$(printf '%s' "$data" | jq -r '.current.temperature_2m // empty' 2>/dev/null)"
+code="$(printf '%s' "$data" | jq -r '.current.weather_code // 0' 2>/dev/null)"
+isday="$(printf '%s' "$data" | jq -r '.current.is_day // 1' 2>/dev/null)"
+[ -n "$temp" ] || { jq -nc '{text: "󰖐  —°C", tooltip: "Погода недоступна", class: "off"}'; exit 0; }
+
+case "$code" in
+  0) if [ "$isday" = 0 ]; then icon="󰖔"; desc="ясно"; else icon="󰖙"; desc="ясно"; fi ;;
+  1|2) icon="󰖕"; desc="переменная облачность" ;;
+  3) icon="󰖐"; desc="пасмурно" ;;
+  45|48) icon="󰖑"; desc="туман" ;;
+  51|53|55|56|57) icon="󰖗"; desc="морось" ;;
+  61|63|66) icon="󰖗"; desc="дождь" ;;
+  65|67|80|81|82) icon="󰖖"; desc="ливень" ;;
+  71|73|75|77|85|86) icon="󰖘"; desc="снег" ;;
+  95|96|99) icon="󰙾"; desc="гроза" ;;
+  *) icon="󰖐"; desc="облачно" ;;
+esac
+
+tmp_int="$(printf '%s' "$data" | jq -r '.current.temperature_2m | round' 2>/dev/null || true)"
+[ -n "$tmp_int" ] || tmp_int="$temp"
+jq -nc --arg t "${icon}  ${tmp_int}°C" \
+  --arg tip "${CITY}: ${desc}, ${temp}°C
+Open-Meteo · обновление раз в 20 минут" --arg c "weather" \
+  '{text: $t, tooltip: $tip, class: $c}'
+EOF_WAYBAR_WEATHER
+
+write_file "${DEST}/waybar/scripts/driftwm-dnd.sh" 755 <<'EOF_WAYBAR_DND'
+#!/usr/bin/env bash
+# driftwm-dnd.sh — Waybar: индикатор режима «не беспокоить» (swaync).
+# swaync-client без запущенного swaync может ждать — таймаут и значение по умолчанию.
+dnd="$(timeout 1 swaync-client -D -sw 2>/dev/null | head -1)"
+[ "$dnd" = "true" ] || dnd="false"
+if [ "$dnd" = "true" ]; then
+  jq -nc '{text: "󰂛", tooltip: "Не беспокоить: ВКЛ\nЛКМ — выключить", class: "dnd"}'
+else
+  jq -nc '{text: "󰂚", tooltip: "Уведомления включены\nЛКМ — режим «не беспокоить»", class: "on"}'
+fi
+EOF_WAYBAR_DND
+
+write_file "${DEST}/waybar/scripts/driftwm-clock.sh" 755 <<'EOF_WAYBAR_CLOCK'
+#!/usr/bin/env bash
+# driftwm-clock.sh — Waybar: часы с русской датой и календарём в подсказке.
+# (Waybar clock печатает день недели в C-локали, поэтому форматируем через date/cal.)
+export LC_TIME=ru_RU.UTF-8
+now="$(date '+%H:%M  •  %a, %d.%m')"
+cal_out="$(cal 2>/dev/null | sed -e 's/[[:space:]]*$//')"
+jq -nc --arg text "$now" --arg tip "<tt>${cal_out}</tt>" \
+  '{text: $text, tooltip: $tip, class: "clock"}'
+EOF_WAYBAR_CLOCK
+
+write_file "${DEST}/driftwm-shell/fuzzel.ini" 644 <<'EOF_FUZZEL_INI'
+# Fuzzel — Liquid Glass Spotlight для driftwm
+# ЛКМ/Enter — запустить, Esc — закрыть. Открывается по Super+Space / Super+D.
+# Центр экрана, большие скругления, глянцевая кромка, тёмное стекло.
+
+[main]
+font=Inter:size=13
+dpi-aware=no
+prompt="  "
+placeholder=Поиск приложений…
+icons-enabled=yes
+icon-theme=Adwaita
+terminal=kitty -e
+layer=overlay
+anchor=center
+width=56
+lines=8
+horizontal-pad=28
+vertical-pad=22
+inner-pad=14
+image-size-ratio=0.45
+use-bold=yes
+match-mode=fzf
+sort-result=yes
+
+[colors]
+# RGBA без '#': 141728 — тёмное стекло, e6 = 90% непрозрачности
+background=141728e6
+text=f2f4ffff
+message=f2f4ffff
+prompt=9fc4ffff
+placeholder=8b93b5ff
+input=ffffffff
+match=9fc4ffff
+selection=89b4fa40
+selection-text=ffffffff
+selection-match=d6e4ffff
+counter=8b93b5ff
+border=ffffff38
+
+[border]
+width=1
+radius=26
+selection-radius=14
+EOF_FUZZEL_INI
+
+write_file "${DEST}/driftwm-shell/kitty/kitty.conf" 644 <<'EOF_KITTY_CONF'
+# ============================================================================
+#  kitty — Catppuccin Mocha + Liquid Glass для driftwm
+#  Размытие фона делает driftwm (window rule blur = true); здесь — прозрачность.
+# ============================================================================
+
+font_family      JetBrainsMono Nerd Font
+bold_font        auto
+italic_font      auto
+font_size        12.5
+adjust_line_height 115%
+
+cursor_shape              beam
+cursor_blink_interval     0.5
+cursor_trail              1
+scrollback_lines          10000
+mouse_hide_wait           2.0
+
+# Окно: без собственной рамки, крупные внутренние отступы
+hide_window_decorations   yes
+window_padding_width      18
+window_margin_width       0
+remember_window_size      no
+initial_window_width      940
+initial_window_height     580
+window_resize_step_cells  2
+confirm_os_window_close   0
+enable_audio_bell         no
+
+# Полупрозрачность (driftwm добавит blur по правилу для app_id = "kitty")
+background_opacity        0.80
+background_blur           28
+background_tint           0.0
+
+# Буфер обмена
+clipboard_control         write-clipboard write-primary
+map ctrl+shift+c          copy_to_clipboard
+map ctrl+shift+v          paste_from_clipboard
+
+# Вкладки (на случай нескольких)
+tab_bar_edge              bottom
+tab_bar_style             powerline
+tab_bar_min_tabs          2
+tab_title_template        "{index}: {title}"
+tab_bar_background        #11111b
+
+# ---------------------------------------------------------------------------
+#  Палитра Catppuccin Mocha
+# ---------------------------------------------------------------------------
+foreground              #cdd6f4
+background              #1e1e2e
+cursor                  #f5e0dc
+cursor_text_color       #1e1e2e
+selection_background    #585b70
+selection_foreground    #cdd6f4
+url_color               #f5e0dc
+
+active_border_color     #b4befe
+inactive_border_color   #45475a
+bell_border_color       #f9e2af
+
+active_tab_background   #89b4fa
+active_tab_foreground   #11111b
+inactive_tab_background #181825
+inactive_tab_foreground #cdd6f4
+
+# black / red / green / yellow / blue / magenta / cyan / white
+color0  #45475a
+color1  #f38ba8
+color2  #a6e3a1
+color3  #f9e2af
+color4  #89b4fa
+color5  #f5c2e7
+color6  #94e2d5
+color7  #bac2de
+color8  #585b70
+color9  #f38ba8
+color10 #a6e3a1
+color11 #f9e2af
+color12 #89b4fa
+color13 #f5c2e7
+color14 #94e2d5
+color15 #a6adc8
+EOF_KITTY_CONF
+
+write_file "${DEST}/swaync/config.json" 644 <<'EOF_SWAYNC_CONFIG'
+{
+  "$schema": "/etc/xdg/swaync/configSchema.json",
+  "positionX": "right",
+  "positionY": "top",
+  "layer": "overlay",
+  "control-center-layer": "top",
+  "cssPriority": "user",
+  "notification-icon-size": 44,
+  "notification-body-image-height": 80,
+  "notification-body-image-width": 180,
+  "timeout": 6,
+  "timeout-low": 4,
+  "timeout-critical": 0,
+  "fit-to-screen": false,
+  "control-center-width": 420,
+  "control-center-height": 620,
+  "control-center-margin-top": 62,
+  "control-center-margin-bottom": 20,
+  "control-center-margin-right": 16,
+  "control-center-margin-left": 16,
+  "notification-window-width": 380,
+  "hide-on-action": true,
+  "hide-on-clear": true,
+  "transition-time": 200,
+  "relative-timestamps": true,
+  "keyboard-shortcuts": true,
+  "image-visibility": "when-available",
+  "script-fail-notify": true,
+  "widgets": ["title", "dnd", "notifications"],
+  "widget-config": {
+    "title": {
+      "text": "Уведомления",
+      "clear-all-button": true,
+      "button-text": "Очистить"
+    },
+    "dnd": {
+      "text": "Не беспокоить"
+    },
+    "notifications": {
+      "vexpand": true
+    }
+  }
+}
+EOF_SWAYNC_CONFIG
+
+write_file "${DEST}/swaync/style.css" 644 <<'EOF_SWAYNC_CSS'
+/* ==========================================================================
+   SwayNotificationCenter — Liquid Glass для driftwm
+   Полупрозрачные капсулы с глянцевым бликом, крупными скруглениями и
+   тонкой светлой кромкой — в тон верхней панели и окнам.
+   ========================================================================== */
+
+* {
+  font-family: "Inter", "JetBrainsMono Nerd Font", sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+  color: #f2f4ff;
+  outline: none;
+  text-shadow: 0 1px 2px rgba(0, 4, 18, 0.4);
+}
+
+/* --- Всплывающая карточка уведомления --- */
+.floating-notifications,
+.floating-notifications.background {
+  background: transparent;
+}
+
+.notification-row {
+  background: transparent;
+  outline: none;
+  margin: 8px 10px 0 10px;
+}
+
+.notification {
+  background-color: rgba(18, 20, 36, 0.76);
+  background-image: linear-gradient(180deg,
+      rgba(255, 255, 255, 0.22) 0%,
+      rgba(255, 255, 255, 0.06) 38%,
+      rgba(255, 255, 255, 0.02) 60%,
+      rgba(120, 160, 255, 0.10) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  border-radius: 22px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48),
+              inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+              0 16px 40px rgba(0, 0, 0, 0.5);
+  padding: 0;
+  margin: 0;
+}
+
+.notification-content {
+  padding: 13px 15px;
+  border-radius: 22px;
+  background: transparent;
+}
+
+.notification-default-action {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 22px;
+}
+
+.summary {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.time {
+  font-size: 11px;
+  color: #9aa3c4;
+  margin-right: 2px;
+}
+
+.body {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: #c3cbe8;
+}
+
+.notification image {
+  border-radius: 14px;
+}
+
+.close-button {
+  background: rgba(255, 255, 255, 0.10);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.25), rgba(255, 255, 255, 0.04));
+  color: #f2f4ff;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  margin: 8px;
+  padding: 4px;
+  min-width: 24px;
+  min-height: 24px;
+}
+.close-button:hover {
+  background: #f38ba8;
+  background-image: none;
+  color: #1e1e2e;
+}
+
+.notification-action,
+.notification-inline-reply {
+  background: rgba(255, 255, 255, 0.08);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.03));
+  color: #eef1fb;
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  border-radius: 999px;
+  padding: 6px 12px;
+  margin: 6px;
+}
+.notification-action:hover {
+  background: rgba(137, 180, 250, 0.30);
+}
+
+/* --- Центр уведомлений (панель справа) --- */
+.control-center {
+  background-color: rgba(16, 18, 34, 0.74);
+  background-image: linear-gradient(180deg,
+      rgba(255, 255, 255, 0.20) 0%,
+      rgba(255, 255, 255, 0.05) 30%,
+      rgba(255, 255, 255, 0.02) 65%,
+      rgba(120, 160, 255, 0.10) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  border-radius: 26px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.46),
+              inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+              0 20px 54px rgba(0, 0, 0, 0.55);
+  padding: 12px;
+}
+
+.control-center-list {
+  background: transparent;
+}
+
+.control-center .notification {
+  background-color: rgba(255, 255, 255, 0.06);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.02));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 18px;
+  margin: 6px 2px;
+}
+
+.widget-title {
+  margin: 6px 8px 8px 8px;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.widget-title > button {
+  background: rgba(255, 255, 255, 0.08);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.03));
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  border-radius: 999px;
+  padding: 5px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #dfe6ff;
+}
+.widget-title > button:hover {
+  background: rgba(137, 180, 250, 0.30);
+  color: #ffffff;
+}
+
+.widget-dnd {
+  margin: 4px 8px 8px 8px;
+  padding: 8px 12px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.06);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.02));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 13px;
+}
+
+.widget-dnd > switch {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+}
+.widget-dnd > switch:checked {
+  background: #89b4fa;
+}
+.widget-dnd > switch slider {
+  background: #ffffff;
+  border-radius: 999px;
+}
+
+.text-empty {
+  color: #9aa3c4;
+  font-size: 12.5px;
+  padding: 24px 8px;
+}
+EOF_SWAYNC_CSS
+
+write_file "${LOCALBIN}/driftwm-wifi.sh" 755 <<'EOF_BIN_WIFI'
+#!/usr/bin/env bash
+# driftwm-wifi.sh — Wi-Fi: статус для Waybar и меню подключения (fuzzel + nmcli).
+#   driftwm-wifi.sh waybar   # одна JSON-строка для custom-модуля Waybar
+#   driftwm-wifi.sh menu     # интерактивное меню сетей (fuzzel)
+#   driftwm-wifi.sh toggle   # включить/выключить радио Wi-Fi
+set -u
+FUZZEL="${HOME}/.local/bin/driftwm-fuzzel"
+[ -x "$FUZZEL" ] || FUZZEL="fuzzel"
+
+notify() {
+  command -v notify-send >/dev/null 2>&1 &&
+    notify-send -a "Wi-Fi" "$@" >/dev/null 2>&1 || true
+}
+json() { jq -nc --arg text "$1" --arg tooltip "$2" --arg class "$3" \
+  '{text: $text, tooltip: $tooltip, class: $class}'; }
+
+nm_running() { command -v nmcli >/dev/null 2>&1 && nmcli -t -f RUNNING general 2>/dev/null | grep -qx running; }
+wifi_dev() { nmcli -t -e no -f DEVICE,TYPE device status 2>/dev/null | awk -F: '$2=="wifi"{print $1; exit}'; }
+wifi_radio() { nmcli radio wifi 2>/dev/null || echo disabled; }
+
+signal_icon() {
+  local s="${1:-0}"
+  s="${s%%[!0-9]*}"; s="${s:-0}"
+  if   [ "$s" -ge 80 ]; then echo "󰤨"
+  elif [ "$s" -ge 60 ]; then echo "󰤥"
+  elif [ "$s" -ge 40 ]; then echo "󰤢"
+  elif [ "$s" -ge 20 ]; then echo "󰤟"
+  else echo "󰤯"; fi
+}
+
+# Строки вида: signal|in-use|ssid|security  (сортировка по сигналу, без дублей SSID)
+net_list() {
+  nmcli -t -e no -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list --rescan no 2>/dev/null \
+    | awk -F: 'NF >= 4 {
+        act = $1; gsub(/^[ \t]+|[ \t]+$/, "", act);
+        ssid = "";
+        for (i = 2; i <= NF - 2; i++) ssid = ssid (i > 2 ? ":" : "") $i;
+        print $(NF - 1) "|" act "|" ssid "|" $NF
+      }' \
+    | sort -t'|' -k1,1nr \
+    | awk -F'|' '!seen[$3]++'
+}
+
+active_ssid() {
+  net_list | awk -F'|' '($2=="*" || $2=="yes"){print $3; exit}'
+}
+
+# ---------------------------------------------------------------------------
+waybar() {
+  if ! nm_running; then
+    json "󰤭  Wi-Fi" "NetworkManager не запущен" "off"; return
+  fi
+  local dev radio ssid sig act
+  dev="$(wifi_dev)"; radio="$(wifi_radio)"
+  if [ -z "$dev" ]; then
+    local eth
+    eth="$(nmcli -t -e no -f DEVICE,TYPE,STATE device status 2>/dev/null | awk -F: '$2!="wifi" && $3=="connected"{print $1; exit}')"
+    json "󰈀  ${eth:-сеть}" "Проводное подключение: ${eth:-—}\nWi-Fi адаптер не найден\nЛКМ — сеть и Wi-Fi" "absent"
+    return
+  fi
+  if [ "$radio" != enabled ]; then
+    json "󰤮  Wi-Fi" "Wi-Fi выключен\nЛКМ — включить и выбрать сеть" "off"; return
+  fi
+  ssid="$(active_ssid)"; sig="$(net_list | awk -F'|' -v s="$ssid" '($2=="*" || $2=="yes"){print $1; exit}')"
+  if [ -n "$ssid" ]; then
+    json "$(signal_icon "${sig:-0}")  ${ssid}" "Подключено: ${ssid} (${sig:-?}%)\nЛКМ — меню сетей" "connected"
+  else
+    json "󰤭  Wi-Fi" "Нет подключения к Wi-Fi\nЛКМ — выбрать сеть" "disconnected"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+connect_network() {
+  local ssid="$1" out rc
+  out="$(nmcli -w 20 device wifi connect "$ssid" 2>&1)"; rc=$?
+  if [ $rc -eq 0 ]; then
+    notify "Wi-Fi" "Подключено: $ssid"
+    return 0
+  fi
+  # Скорее всего нужен пароль (или сеть скрытая/не отвечает) — открываем
+  # «стеклянный» терминал kitty с приглашением ввести пароль.
+  nohup kitty -1 --class driftwm-wifi -T "Wi-Fi: $ssid" -e bash -c '
+    ssid="$1"; err="$2"
+    printf "\n  Подключение к сети «%s»\n\n" "$ssid"
+    printf "  %s\n\n" "$err"
+    printf "  Введите пароль (ввод скрыт). Пустой ввод — отмена.\n\n"
+    read -rsp "  Пароль: " pw; echo
+    if [ -z "$pw" ]; then echo "  Отмена."; sleep 1; exit 0; fi
+    if nmcli -w 30 device wifi connect "$ssid" password "$pw"; then
+      echo; echo "  Готово: подключено к «$ssid»."
+    else
+      echo; echo "  Не удалось подключиться к «$ssid»."
+    fi
+    sleep 3
+  ' _ "$ssid" "$out" >/dev/null 2>&1 &
+}
+
+toggle_radio() {
+  if ! nm_running; then
+    notify "Wi-Fi" "NetworkManager не запущен"; return 1
+  fi
+  if [ "$(wifi_radio)" = enabled ]; then
+    nmcli radio wifi off && notify "Wi-Fi" "Wi-Fi выключен"
+  else
+    nmcli radio wifi on && notify "Wi-Fi" "Wi-Fi включён"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+menu() {
+  if ! nm_running; then
+    local a
+    a="$(printf '%s\n' "  Запустить NetworkManager" "  Отмена" \
+      | "$FUZZEL" --dmenu --prompt="Wi-Fi  " --width 40 --lines 4 2>/dev/null || true)"
+    case "$a" in
+      *NetworkManager*) sudo -n systemctl start NetworkManager 2>/dev/null \
+          && notify "Wi-Fi" "NetworkManager запущен" \
+          || notify "Wi-Fi" "Не удалось запустить NetworkManager" ;;
+    esac
+    return 0
+  fi
+
+  local dev radio; dev="$(wifi_dev)"; radio="$(wifi_radio)"
+  local -a labels=() actions=()
+  add() { labels+=("$1"); actions+=("$2"); }
+
+  if [ -z "$dev" ]; then
+    local eth; eth="$(nmcli -t -e no -f DEVICE,TYPE,STATE device status 2>/dev/null | awk -F: '$2!="wifi" && $3=="connected"{print $1; exit}')"
+    add "  󰈀  Проводная сеть: ${eth:-нет}  ●" "noop"
+    add "  󰤮  Wi-Fi адаптер не найден (в ВМ его нет)" "noop"
+    add "  󰙖  Все подключения (nmtui)…" "nmtui"
+  else
+    if [ "$radio" = enabled ]; then add "  󰤯  Выключить Wi-Fi" "radio-off"
+    else add "  󰤨  Включить Wi-Fi" "radio-on"; fi
+    if [ "$radio" = enabled ]; then
+      add "  󰑓  Сканировать сети заново" "rescan"
+      local sig act ssid sec icon lock
+      while IFS='|' read -r sig act ssid sec; do
+        [ -z "$ssid" ] && continue
+        icon="$(signal_icon "${sig:-0}")"
+        lock=""; [ -n "$sec" ] && [ "$sec" != "--" ] && lock="  󰌾"
+        if [ "$act" = "*" ] || [ "$act" = yes ]; then
+          add "  ${icon}  ${ssid}${lock}  ●" "disconnect:${ssid}"
+        else
+          add "  ${icon}  ${ssid}${lock}" "connect:${ssid}"
+        fi
+      done < <(net_list)
+      add "  󰙖  Другие сети и подключения (nmtui)…" "nmtui"
+    fi
+  fi
+  [ "${#labels[@]}" -eq 0 ] && add "  Нет доступных сетей" "noop"
+
+  local lines=${#labels[@]}; [ "$lines" -gt 14 ] && lines=14
+  local chosen="" action="" i
+  chosen="$(printf '%s\n' "${labels[@]}" \
+    | "$FUZZEL" --dmenu --prompt="Wi-Fi  " --placeholder="Поиск сети…" \
+        --width 48 --lines $((lines + 1)) 2>/dev/null || true)"
+  [ -z "$chosen" ] && return 0
+  for i in "${!labels[@]}"; do
+    [ "${labels[$i]}" = "$chosen" ] && action="${actions[$i]}"
+  done
+
+  case "$action" in
+    radio-off) nmcli radio wifi off && notify "Wi-Fi" "Wi-Fi выключен" ;;
+    radio-on)  nmcli radio wifi on  && notify "Wi-Fi" "Wi-Fi включён" ;;
+    rescan)    nmcli device wifi rescan >/dev/null 2>&1; sleep 0.8; menu ;;
+    nmtui)     nohup kitty -1 --class driftwm-wifi -T "Сеть — nmtui" -e nmtui >/dev/null 2>&1 & ;;
+    disconnect:*) nmcli device disconnect "$dev" >/dev/null 2>&1 && notify "Wi-Fi" "Отключено: ${action#disconnect:}" ;;
+    connect:*) connect_network "${action#connect:}" ;;
+    *) : ;;
+  esac
+}
+
+case "${1:-waybar}" in
+  waybar) waybar ;;
+  menu)   menu ;;
+  toggle) toggle_radio ;;
+  *)      echo "usage: driftwm-wifi.sh [waybar|menu|toggle]" >&2; exit 2 ;;
+esac
+EOF_BIN_WIFI
+
+write_file "${LOCALBIN}/driftwm-bluetooth.sh" 755 <<'EOF_BIN_BT'
+#!/usr/bin/env bash
+# driftwm-bluetooth.sh — Bluetooth: статус для Waybar и меню (fuzzel + bluetoothctl).
+#   driftwm-bluetooth.sh waybar   # JSON-строка для custom-модуля Waybar
+#   driftwm-bluetooth.sh menu     # меню: вкл/выкл, поиск, подключение устройств
+#   driftwm-bluetooth.sh toggle   # включить/выключить адаптер
+set -u
+FUZZEL="${HOME}/.local/bin/driftwm-fuzzel"
+[ -x "$FUZZEL" ] || FUZZEL="fuzzel"
+
+notify() {
+  command -v notify-send >/dev/null 2>&1 &&
+    notify-send -a "Bluetooth" "$@" >/dev/null 2>&1 || true
+}
+json() { jq -nc --arg text "$1" --arg tooltip "$2" --arg class "$3" \
+  '{text: $text, tooltip: $tooltip, class: $class}'; }
+
+# bluetoothctl без запущенного bluetoothd умеет «зависать» — всегда с таймаутом.
+btc() { timeout 3 bluetoothctl "$@" 2>/dev/null; }
+
+bt_has_tool()       { command -v bluetoothctl >/dev/null 2>&1; }
+bt_service_active() { command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet bluetooth 2>/dev/null; }
+bt_ready()          { bt_has_tool && bt_service_active && [ -n "$(btc list | head -1)" ]; }
+bt_powered()        { btc show | awk -F': ' '/^\s*Powered:/{print $2; exit}'; }
+bt_connected_list() { btc devices Connected; }
+
+bt_name_of() { # строка "Device MAC Name" -> Name
+  local line="$1" mac="$2" n
+  n="${line#Device $mac }"
+  [ "$n" = "$line" ] && n="$mac"
+  printf '%s' "$n"
+}
+
+# ---------------------------------------------------------------------------
+waybar() {
+  if ! bt_has_tool; then
+    json "󰂲  BT" "Bluetooth не установлен (bluez-utils)" "off"; return
+  fi
+  if ! bt_service_active; then
+    json "󰂲  BT" "Bluetooth выключен (служба bluetooth не запущена)\nЛКМ — меню" "off"; return
+  fi
+  if ! bt_ready; then
+    json "󰂲  BT" "Bluetooth: адаптер не найден\nЛКМ — меню" "off"; return
+  fi
+  if [ "$(bt_powered)" != yes ]; then
+    json "󰂲  BT" "Bluetooth выключен\nЛКМ — меню" "off"; return
+  fi
+  local first mac name
+  first="$(bt_connected_list | head -1)"
+  if [ -n "$first" ]; then
+    mac="$(awk '{print $2}' <<<"$first")"
+    name="$(bt_name_of "$first" "$mac")"
+    json "󰂱  ${name}" "Подключено: ${name} (${mac})\nЛКМ — меню Bluetooth" "connected"
+  else
+    json "󰂯  BT" "Bluetooth включён\nЛКМ — меню устройств" "on"
+  fi
+}
+
+toggle_power() {
+  if ! bt_service_active; then
+    notify "Bluetooth" "Служба bluetooth не запущена: sudo systemctl enable --now bluetooth"
+    return 1
+  fi
+  if ! bt_ready; then notify "Bluetooth" "Bluetooth-адаптер не найден"; return 1; fi
+  if [ "$(bt_powered)" = yes ]; then
+    btc power off >/dev/null && notify "Bluetooth" "Bluetooth выключен"
+  else
+    btc power on >/dev/null && notify "Bluetooth" "Bluetooth включён"
+  fi
+}
+
+connect_mac() {
+  local mac="$1"
+  if btc connect "$mac" >/dev/null; then
+    notify "Bluetooth" "Устройство подключено"; return 0
+  fi
+  # не сопряжено — пробуем сопрячь и доверить
+  btc pair "$mac" >/dev/null || true
+  btc trust "$mac" >/dev/null || true
+  if btc connect "$mac" >/dev/null; then
+    notify "Bluetooth" "Устройство подключено"
+  else
+    notify "Bluetooth" "Не удалось подключиться к ${mac}"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+menu() {
+  if ! bt_has_tool; then
+    notify "Bluetooth" "Пакет bluez-utils не установлен"; return 0
+  fi
+
+  local -a labels=() actions=()
+  add() { labels+=("$1"); actions+=("$2"); }
+
+  if ! bt_service_active; then
+    add "  󰂯  Запустить службу Bluetooth" "start-service"
+    add "  󰂲  Bluetooth выключен (служба bluetooth не запущена)" "noop"
+  elif ! bt_ready; then
+    add "  󰂲  Bluetooth-адаптер не найден (в ВМ его нет — нужен USB/PCI адаптер)" "noop"
+  else
+    local powered; powered="$(bt_powered)"
+    if [ "$powered" = yes ]; then
+      add "  󰂲  Выключить Bluetooth" "power-off"
+      add "  󰑓  Поиск новых устройств (8 с)…" "scan"
+      local line mac name conn_list
+      conn_list="$(bt_connected_list)"
+      while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        mac="$(awk '{print $2}' <<<"$line")"
+        name="$(bt_name_of "$line" "$mac")"
+        add "  󰂱  ${name}  ●" "disconnect:${mac}"
+      done <<<"$conn_list"
+      while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        mac="$(awk '{print $2}' <<<"$line")"
+        grep -q "$mac" <<<"$conn_list" && continue
+        name="$(bt_name_of "$line" "$mac")"
+        add "  󰂯  ${name}" "connect:${mac}"
+      done < <(btc devices Paired)
+      while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        mac="$(awk '{print $2}' <<<"$line")"
+        btc devices Paired | grep -q "$mac" && continue
+        bt_connected_list | grep -q "$mac" && continue
+        name="$(bt_name_of "$line" "$mac")"
+        add "  󰂰  ${name}" "connect:${mac}"
+      done < <(btc devices)
+    else
+      add "  󰂯  Включить Bluetooth" "power-on"
+    fi
+    [ "${#labels[@]}" -eq 0 ] && add "  Сопряжённых устройств пока нет — нажмите «Поиск»" "noop"
+  fi
+
+  local lines=${#labels[@]}; [ "$lines" -gt 14 ] && lines=14
+  local chosen="" action="" i
+  chosen="$(printf '%s\n' "${labels[@]}" \
+    | "$FUZZEL" --dmenu --prompt="Bluetooth  " --placeholder="Устройство или действие…" \
+        --width 52 --lines $((lines + 1)) 2>/dev/null || true)"
+  [ -z "$chosen" ] && return 0
+  for i in "${!labels[@]}"; do
+    [ "${labels[$i]}" = "$chosen" ] && action="${actions[$i]}"
+  done
+
+  case "$action" in
+    start-service)
+      if sudo -n systemctl start bluetooth 2>/dev/null && sleep 1; then
+        notify "Bluetooth" "Служба bluetooth запущена"
+      else
+        notify "Bluetooth" "Не удалось: sudo systemctl enable --now bluetooth"
+      fi
+      ;;
+    power-off) btc power off >/dev/null && notify "Bluetooth" "Bluetooth выключен" ;;
+    power-on)  btc power on  >/dev/null && notify "Bluetooth" "Bluetooth включён" ;;
+    scan)      notify "Bluetooth" "Идёт поиск устройств (8 с)…"
+               timeout 10 bluetoothctl --timeout 8 scan on >/dev/null 2>&1 || true
+               menu ;;
+    disconnect:*) btc disconnect "${action#disconnect:}" >/dev/null && notify "Bluetooth" "Отключено" ;;
+    connect:*)    connect_mac "${action#connect:}" ;;
+    *) : ;;
+  esac
+}
+
+case "${1:-waybar}" in
+  waybar) waybar ;;
+  menu)   menu ;;
+  toggle) toggle_power ;;
+  *)      echo "usage: driftwm-bluetooth.sh [waybar|menu|toggle]" >&2; exit 2 ;;
+esac
+EOF_BIN_BT
+
+write_file "${LOCALBIN}/driftwm-wallpaper.sh" 755 <<'EOF_BIN_WALLPAPER'
+#!/usr/bin/env bash
+# driftwm-wallpaper.sh — обои driftwm: картинка (swaybg) или живое видео (mpvpaper).
+#   driftwm-wallpaper.sh apply          применить сохранённые обои (autostart driftwm)
+#   driftwm-wallpaper.sh menu           меню выбора (fuzzel)
+#   driftwm-wallpaper.sh set <файл>     установить файл (скопирует в папку обоев и применит)
+#   driftwm-wallpaper.sh current        показать текущие обои
+#   driftwm-wallpaper.sh list           список файлов в папке обоев
+#
+# Обои лежат в ~/Pictures/wallpapers (PNG/JPG/WEBP/BMP/GIF — картинки,
+# MP4/WEBM/MKV/MOV/M4V/AVI — живое видео). Выбор хранится в
+# ~/.config/driftwm-shell/wallpaper.conf; driftwm фон не рисует (type = "none"),
+# поэтому видны только сами обои — без сетки и точек.
+set -u
+FUZZEL="${HOME}/.local/bin/driftwm-fuzzel"
+[ -x "$FUZZEL" ] || FUZZEL="fuzzel"
+
+WALL_DIR="${XDG_PICTURES_DIR:-$HOME/Pictures}/wallpapers"
+STATE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/driftwm-shell"
+STATE="$STATE_DIR/wallpaper.conf"
+DEFAULT="$WALL_DIR/drift-macos.png"
+mkdir -p "$WALL_DIR" "$STATE_DIR"
+
+notify() {
+  command -v notify-send >/dev/null 2>&1 &&
+    notify-send -a "Обои" "$@" >/dev/null 2>&1 || true
+}
+is_video() {
+  case "${1,,}" in
+    *.mp4|*.webm|*.mkv|*.mov|*.m4v|*.avi|*.gif) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+is_image() {
+  case "${1,,}" in
+    *.png|*.jpg|*.jpeg|*.webp|*.bmp|*.mp4|*.webm|*.mkv|*.mov|*.m4v|*.avi|*.gif) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+CUR_TYPE="image"; CUR_FILE=""
+read_state() {
+  CUR_TYPE="image"; CUR_FILE=""
+  if [ -f "$STATE" ]; then
+    # shellcheck disable=SC1090
+    . "$STATE" 2>/dev/null || true
+    CUR_TYPE="${TYPE:-image}"
+    CUR_FILE="${FILE:-}"
+  fi
+  [ -n "$CUR_FILE" ] && [ -f "$CUR_FILE" ] || { CUR_FILE="$DEFAULT"; CUR_TYPE="image"; }
+}
+write_state() { printf 'TYPE=%s\nFILE=%s\n' "$1" "$2" > "$STATE"; }
+
+apply() {
+  read_state
+  local file="$CUR_FILE" type="$CUR_TYPE"
+  [ -f "$file" ] || file="$DEFAULT"
+  [ -f "$file" ] || { echo "driftwm-wallpaper: нет файла обоев ($file)" >&2; return 1; }
+
+  # убрать предыдущий процесс обоев
+  pkill -x mpvpaper 2>/dev/null || true
+  pkill -x swaybg 2>/dev/null || true
+  sleep 0.2
+
+  if is_video "$file"; then
+    if command -v mpvpaper >/dev/null 2>&1; then
+      setsid mpvpaper -f -o "no-audio --loop --panscan=1.0 --hwdec=auto --really-quiet --no-osc --no-osd-bar" ALL "$file" \
+        >/tmp/driftwm-mpvpaper.log 2>&1 </dev/null &
+      echo "wallpaper: video $file"
+    else
+      notify "Обои" "mpvpaper не установлен — показываю картинку по умолчанию"
+      setsid swaybg -i "$DEFAULT" -m fill >/dev/null 2>&1 </dev/null &
+    fi
+  else
+    setsid swaybg -i "$file" -m fill >/dev/null 2>&1 </dev/null &
+    echo "wallpaper: image $file"
+  fi
+}
+
+set_wall() {
+  local src="${1:-}" abs
+  [ -n "$src" ] || { echo "usage: driftwm-wallpaper.sh set <файл>" >&2; return 2; }
+  [ -f "$src" ] || { notify "Обои" "Файл не найден: $src"; echo "нет файла: $src" >&2; return 1; }
+  abs="$(readlink -f "$src")"
+  is_image "$abs" || { notify "Обои" "Формат не поддерживается: $(basename "$abs")"; return 1; }
+  # всё храним в папке обоев, чтобы было из чего выбирать
+  case "$abs" in
+    "$WALL_DIR"/*) ;;
+    *)
+      cp -f "$abs" "$WALL_DIR/$(basename "$abs")" || { notify "Обои" "Не удалось скопировать файл"; return 1; }
+      abs="$WALL_DIR/$(basename "$abs")"
+      ;;
+  esac
+  if is_video "$abs"; then write_state video "$abs"; else write_state image "$abs"; fi
+  apply >/dev/null
+  if is_video "$abs"; then notify "Обои" "Живые обои: $(basename "$abs")"
+  else notify "Обои" "Обои: $(basename "$abs")"; fi
+}
+
+wall_list() {
+  find "$WALL_DIR" -maxdepth 1 -type f \( \
+      -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' -o -iname '*.bmp' \
+      -o -iname '*.gif' -o -iname '*.mp4' -o -iname '*.webm' -o -iname '*.mkv' -o -iname '*.mov' \
+      -o -iname '*.m4v' -o -iname '*.avi' \) 2>/dev/null | sort
+}
+
+menu() {
+  read_state
+  local -a labels=() actions=()
+  add() { labels+=("$1"); actions+=("$2"); }
+
+  add "  󰉏  Выбрать файл с компьютера…" "pick"
+  add "  󰉋  Открыть папку обоев" "opendir"
+  add "  ─────────────────────────" "noop"
+  local f name icon mark
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    name="$(basename "$f")"
+    if is_video "$f"; then icon="󰕧"; else icon="󰋩"; fi
+    mark=""; [ "$f" = "$CUR_FILE" ] && mark="  ●"
+    add "  ${icon}  ${name}${mark}" "set:${f}"
+  done < <(wall_list)
+
+  local lines=${#labels[@]}; [ "$lines" -gt 16 ] && lines=16
+  local chosen="" action="" i
+  chosen="$(printf '%s\n' "${labels[@]}" \
+    | "$FUZZEL" --dmenu --prompt="Обои  " --placeholder="Картинка или живое видео (mp4/webm)…" \
+        --width 54 --lines $((lines + 1)) 2>/dev/null || true)"
+  [ -z "$chosen" ] && return 0
+  for i in "${!labels[@]}"; do
+    [ "${labels[$i]}" = "$chosen" ] && action="${actions[$i]}"
+  done
+
+  case "$action" in
+    pick)
+      local file="" rc=0
+      if command -v zenity >/dev/null 2>&1; then
+        file="$(zenity --file-selection --title="Выберите обои: картинка или видео" \
+          --filename="$HOME/" \
+          --file-filter="Картинки и видео | *.png *.jpg *.jpeg *.webp *.bmp *.gif *.mp4 *.webm *.mkv *.mov *.m4v *.avi" \
+          --file-filter="Все файлы | *" 2>/dev/null)" || rc=$?
+        if [ $rc -eq 0 ] && [ -n "$file" ]; then set_wall "$file"; fi
+      else
+        nohup kitty -1 --class driftwm-wallpaper -T "Обои — путь к файлу" -e bash -c '
+          printf "\n  Введите путь к картинке или видео (mp4/webm/…):\n\n"
+          read -r -e -p "  Файл: " p
+          [ -n "$p" ] && "$HOME/.local/bin/driftwm-wallpaper.sh" set "$p"
+          sleep 2' >/dev/null 2>&1 &
+      fi
+      ;;
+    opendir)
+      nohup kitty -1 --class driftwm-wallpaper -T "Обои — папка" -d "$WALL_DIR" >/dev/null 2>&1 &
+      ;;
+    set:*) set_wall "${action#set:}" ;;
+    *) : ;;
+  esac
+}
+
+case "${1:-apply}" in
+  apply)   apply ;;
+  menu)    menu ;;
+  set)     set_wall "${2:-}" ;;
+  current) read_state; echo "$CUR_TYPE $CUR_FILE" ;;
+  list)    wall_list ;;
+  *)       echo "usage: driftwm-wallpaper.sh [apply|menu|set <файл>|current|list]" >&2; exit 2 ;;
+esac
+EOF_BIN_WALLPAPER
+
+write_file "${LOCALBIN}/driftwm-settings.sh" 755 <<'EOF_BIN_SETTINGS'
+#!/usr/bin/env bash
+# driftwm-settings.sh — быстрое меню настроек (fuzzel). Полное окно настроек —
+# driftwm-settings-app (пункт «Открыть окно настроек…», шестерёнка в панели).
+set -u
+FUZZEL="${HOME}/.local/bin/driftwm-fuzzel"
+[ -x "$FUZZEL" ] || FUZZEL="fuzzel"
+BIN="$HOME/.local/bin"
+
+labels=(
+  "  󰒓  Открыть окно настроек…"
+  "  󰋩  Обои: картинка или живое видео…"
+  "  󰤨  Wi-Fi: сети и подключение…"
+  "  󰂯  Bluetooth: устройства…"
+  "  󰂛  Уведомления: режим «не беспокоить»"
+  "  󰑓  Перезапустить верхнюю панель"
+  "  󰉋  Папка конфигов driftwm"
+)
+chosen="$(printf '%s\n' "${labels[@]}" \
+  | "$FUZZEL" --dmenu --prompt="Настройки  " --placeholder="Окно настроек, обои, Wi-Fi, Bluetooth…" \
+      --width 52 --lines 10 2>/dev/null || true)"
+[ -z "$chosen" ] && exit 0
+
+case "$chosen" in
+  *окно*)        setsid "$BIN/driftwm-settings-app" >/dev/null 2>&1 </dev/null & ;;
+  *Обои*)        "$BIN/driftwm-wallpaper.sh" menu ;;
+  *Wi-Fi*)       "$BIN/driftwm-wifi.sh" menu ;;
+  *Bluetooth*)   "$BIN/driftwm-bluetooth.sh" menu ;;
+  *Уведомления*)
+    dnd="$(swaync-client -D 2>/dev/null || echo false)"
+    if [ "$dnd" = true ]; then swaync-client -df >/dev/null 2>&1
+    else swaync-client -dn >/dev/null 2>&1; fi
+    ;;
+  *панель*)
+    pkill -x waybar 2>/dev/null || true
+    sleep 0.3
+    setsid env LANG=ru_RU.UTF-8 waybar >/dev/null 2>&1 </dev/null &
+    ;;
+  *конфигов*)
+    setsid kitty -1 --class driftwm-settings -T "Конфиги driftwm" -d "$HOME/.config/driftwm" >/dev/null 2>&1 </dev/null &
+    ;;
+esac
+EOF_BIN_SETTINGS
+
+write_file "${LOCALBIN}/driftwm-screenshot.sh" 755 <<'EOF_BIN_SHOT'
+#!/usr/bin/env bash
+# driftwm-screenshot.sh — скриншот в буфер обмена.
+#   region (по умолчанию) — выделить область (slurp) и скопировать
+#   full                  — весь экран
+set -u
+notify() {
+  command -v notify-send >/dev/null 2>&1 &&
+    notify-send -a "Скриншот" "$@" >/dev/null 2>&1 || true
+}
+case "${1:-region}" in
+  full)
+    grim - | wl-copy && notify "Весь экран скопирован в буфер обмена"
+    ;;
+  *)
+    geom="$(slurp -d 2>/dev/null)" || exit 0
+    [ -n "$geom" ] || exit 0
+    grim -g "$geom" - | wl-copy && notify "Область скопирована в буфер обмена"
+    ;;
+esac
+EOF_BIN_SHOT
+
+write_file "${LOCALBIN}/driftwm-settings-app" 755 <<'EOF_BIN_SETTINGS_APP'
+#!/usr/bin/env bash
+# Окно настроек driftwm (GTK3 + WebKit2GTK 4.1, интерфейс Liquid Glass).
+# Запуск: driftwm-settings-app  (или через ⚙ в панели / ярлык «Настройки driftwm»).
+exec python3 "$HOME/.local/share/driftwm-settings/app.py" "$@"
+EOF_BIN_SETTINGS_APP
+
+write_file "${LOCALBIN}/driftwm-fuzzel" 755 <<'EOF_BIN_FUZZEL'
+#!/usr/bin/env bash
+# driftwm-fuzzel — fuzzel только с конфигом driftwm (~/.config/driftwm-shell/fuzzel.ini).
+# Не трогает ~/.config/fuzzel/fuzzel.ini (если fuzzel использует KDE/другая сессия).
+exec fuzzel --config "$HOME/.config/driftwm-shell/fuzzel.ini" "$@"
+EOF_BIN_FUZZEL
+
+write_file "${DEST}/xdg-desktop-portal/driftwm-portals.conf" 644 <<'EOF_PORTALS_CONF'
+# Портал-бэкенды для сессии driftwm (файл читается xdg-desktop-portal, когда
+# XDG_CURRENT_DESKTOP=driftwm). Не влияет на KDE/Plasma: у них свой профиль.
+[preferred]
+default=wlr;gtk
+org.freedesktop.impl.portal.FileChooser=gtk
+org.freedesktop.impl.portal.AppChooser=gtk
+org.freedesktop.impl.portal.ScreenCast=wlr
+org.freedesktop.impl.portal.Screenshot=wlr
+EOF_PORTALS_CONF
+
+write_file "${DEST}/waybar/style.template.css" 644 <<'EOF_WAYBAR_TPL'
+/* ШАБЛОН: рендерится приложением настроек в style.css.
+   Токены: __ACCENT__, __ACCENT_A_28__, __ACCENT_A_92__, __GLASS_BG__, __BAR_RADIUS__ */
+/* ==========================================================================
+   Waybar — Liquid Glass для driftwm
+   Капсулы-«острова» из жидкого стекла: полупрозрачная тёмная база, глянцевый
+   блик сверху, тонкая светлая кромка, мягкая тень. Слева — окна и статистика,
+   в центре — навигация по холсту, справа — системные модули.
+   ========================================================================== */
+
+* {
+  font-family: "Inter", "JetBrainsMono Nerd Font", "Symbols Nerd Font", sans-serif;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f2f4ff;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  min-height: 0;
+  text-shadow: 0 1px 2px rgba(0, 4, 18, 0.45);
+}
+
+window#waybar {
+  background: transparent;
+  color: #f2f4ff;
+}
+
+.modules-left,
+.modules-center,
+.modules-right {
+  background: transparent;
+  padding: 0;
+  margin: 0;
+}
+
+/* ---------- Жидкое стекло: общий стиль капсулы -------------------------- */
+#custom-launcher,
+#custom-win-1,
+#custom-win-2,
+#custom-win-3,
+#custom-win-4,
+#custom-stats,
+.modules-center,
+#custom-clock,
+#custom-screenshot,
+#custom-wallpaper,
+#custom-dnd,
+#custom-weather,
+#mpris,
+#network,
+#custom-bluetooth,
+#tray,
+#custom-layout,
+#custom-settings {
+  background-color: __GLASS_BG__;
+  background-image: linear-gradient(180deg,
+      rgba(255, 255, 255, 0.26) 0%,
+      rgba(255, 255, 255, 0.09) 38%,
+      rgba(255, 255, 255, 0.02) 60%,
+      rgba(120, 160, 255, 0.12) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  border-radius: __BAR_RADIUS__;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.52),
+              inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+              inset 0 0 14px rgba(255, 255, 255, 0.05),
+              0 8px 22px rgba(0, 0, 0, 0.38);
+  padding: 0 12px;
+  margin: 4px 3px;
+  min-height: 30px;
+}
+
+/* ---------- Слева: лаунчер и окна --------------------------------------- */
+#custom-launcher {
+  font-size: 14px;
+  padding: 0 11px;
+  color: #ffffff;
+}
+#custom-launcher:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+}
+
+#custom-win-1 {
+  padding: 0 14px;
+  color: #ffffff;
+}
+#custom-win-1.focused {
+  border-color: rgba(255, 255, 255, 0.38);
+  background-color: rgba(30, 34, 58, 0.50);
+}
+#custom-win-2,
+#custom-win-3,
+#custom-win-4 {
+  padding: 0 11px;
+  font-size: 11.5px;
+  color: #d5dcf6;
+}
+#custom-win-1:hover,
+#custom-win-2:hover,
+#custom-win-3:hover,
+#custom-win-4:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+  color: #ffffff;
+}
+
+/* ---------- Статистика: CPU / RAM / температура (или диск) -------------- */
+#custom-stats {
+  font-family: "JetBrainsMono Nerd Font", monospace;
+  font-size: 11.5px;
+  letter-spacing: 0.1px;
+  padding: 0 13px;
+  color: #e4e9ff;
+  text-shadow: none;
+}
+#custom-stats:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+}
+
+/* ---------- Центр: навигация по холсту driftwm -------------------------- */
+.modules-center {
+  padding: 0 5px;
+}
+
+#custom-canvas,
+#custom-home,
+#custom-bookmark-1,
+#custom-bookmark-2,
+#custom-bookmark-3,
+#custom-bookmark-4 {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: __BAR_RADIUS__;
+  margin: 2px 1px;
+  padding: 0 10px;
+  min-height: 26px;
+  text-shadow: none;
+}
+
+#custom-canvas {
+  font-family: "JetBrainsMono Nerd Font", monospace;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1px;
+  color: #e6ebff;
+  padding: 0 12px;
+}
+#custom-canvas:hover,
+#custom-home:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+#custom-canvas.overview {
+  background-color: __ACCENT_A_28__;
+  color: #eaf1ff;
+}
+#custom-canvas.offline {
+  color: #9aa3bf;
+}
+
+#custom-home {
+  font-family: "JetBrainsMono Nerd Font", "Inter", monospace;
+  font-size: 11.5px;
+  color: #bec6e4;
+  padding: 0 11px;
+}
+
+#custom-bookmark-1,
+#custom-bookmark-2,
+#custom-bookmark-3,
+#custom-bookmark-4 {
+  font-family: "JetBrainsMono Nerd Font", monospace;
+  font-size: 11px;
+  font-weight: 700;
+  min-width: 20px;
+  padding: 0 9px;
+  color: #a7b0cf;
+}
+#custom-bookmark-1:hover,
+#custom-bookmark-2:hover,
+#custom-bookmark-3:hover,
+#custom-bookmark-4:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+#custom-bookmark-1.active,
+#custom-bookmark-2.active,
+#custom-bookmark-3.active,
+#custom-bookmark-4.active {
+  background-color: __ACCENT_A_92__;
+  color: #0d1022;
+  text-shadow: none;
+}
+#custom-bookmark-1.offline,
+#custom-bookmark-2.offline,
+#custom-bookmark-3.offline,
+#custom-bookmark-4.offline {
+  color: #8a93b2;
+}
+
+/* ---------- Справа: часы, действия, погода, медиа, сеть --------------- */
+#custom-clock {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  padding: 0 14px;
+  color: #ffffff;
+}
+#custom-clock:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+}
+
+#custom-screenshot,
+#custom-wallpaper,
+#custom-dnd,
+#custom-settings,
+#custom-layout {
+  font-family: "JetBrainsMono Nerd Font", monospace;
+  font-size: 13px;
+  padding: 0 11px;
+}
+#custom-wallpaper,
+#custom-settings {
+  font-size: 13.5px;
+}
+#custom-screenshot:hover,
+#custom-wallpaper:hover,
+#custom-dnd:hover,
+#custom-settings:hover,
+#custom-layout:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+}
+#custom-dnd.dnd {
+  color: #ff9db0;
+  border-color: rgba(255, 157, 176, 0.5);
+  background-color: rgba(255, 143, 163, 0.14);
+}
+#custom-dnd.on {
+  color: #dfe6ff;
+}
+
+#custom-weather {
+  font-size: 12.5px;
+  padding: 0 14px;
+  color: #eef3ff;
+}
+#custom-weather.off {
+  color: #9aa3bf;
+}
+
+#mpris {
+  padding: 0 13px;
+  font-size: 12px;
+  color: #eef3ff;
+}
+#mpris.paused {
+  color: #aeb8d8;
+}
+
+#network,
+#custom-bluetooth {
+  font-size: 12.5px;
+  padding: 0 12px;
+  color: #e9eeff;
+}
+#network:hover,
+#custom-bluetooth:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+}
+#network.disconnected,
+#custom-bluetooth.off {
+  color: #9aa3bf;
+}
+#custom-bluetooth.connected {
+  color: #bfe7ff;
+  border-color: rgba(150, 210, 255, 0.45);
+}
+
+#tray {
+  padding: 0 9px;
+  min-width: 0;
+}
+#tray > .passive {
+  -gtk-icon-effect: dim;
+}
+#tray > .needs-attention {
+  -gtk-icon-effect: highlight;
+}
+
+#custom-layout {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  padding: 0 10px;
+  color: #cdd5f2;
+}
+
+/* ---------- Подсказки -------------------------------------------------- */
+tooltip {
+  background-color: rgba(16, 18, 32, 0.95);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.02) 45%, rgba(120, 160, 255, 0.08) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 16px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+tooltip label {
+  padding: 8px 10px;
+  color: #eef1fb;
+  font-size: 12px;
+  font-weight: 500;
+  text-shadow: none;
+}
+EOF_WAYBAR_TPL
+
+write_file "$HOME/.local/share/driftwm-settings/app.py" 755 <<'EOF_APP_PY'
+#!/usr/bin/env python3
+# driftwm-settings-app — полноценное окно настроек driftwm (GTK3 + WebKit2GTK 4.1).
+# UI — HTML/CSS/JS в стиле Liquid Glass; бэкенд правит config.toml, style.css,
+# fuzzel.ini, управляет обоями (swaybg/mpvpaper), Wi-Fi (nmcli), Bluetooth
+# (bluetoothctl), звуком (wpctl), уведомлениями (swaync-client) и экраном
+# (разрешение/частота из EDID + масштаб через [[outputs]] driftwm).
+import glob
+import json
+import os
+import re
+import shutil
+import socket
+import sys
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+import gi
+
+gi.require_version('Gtk', '3.0')
+gi.require_version('WebKit2', '4.1')
+from gi.repository import GLib, Gtk, WebKit2  # noqa: E402
+
+HOME = Path.home()
+CONFIG = Path(os.environ.get('XDG_CONFIG_HOME') or (HOME / '.config'))
+APPDIR = Path(__file__).resolve().parent
+DRIFTWM_CFG = CONFIG / 'driftwm' / 'config.toml'
+WAYBAR_DIR = CONFIG / 'waybar'
+WAYBAR_CFG = WAYBAR_DIR / 'config.jsonc'
+WAYBAR_CSS = WAYBAR_DIR / 'style.css'
+WAYBAR_TPL = WAYBAR_DIR / 'style.template.css'
+SHELL_DIR = CONFIG / 'driftwm-shell'
+SHELL_DIR.mkdir(parents=True, exist_ok=True)
+FUZZEL_INI = SHELL_DIR / 'fuzzel.ini'
+APPEARANCE_FILE = SHELL_DIR / 'appearance.json'
+WALL_DIR = HOME / 'Pictures' / 'wallpapers'
+LOCALBIN = HOME / '.local' / 'bin'
+SETTINGS_SCRIPT = LOCALBIN / 'driftwm-wallpaper.sh'
+
+DEFAULT_APPEARANCE = {'accent': '#89b4fa', 'glass_alpha': 0.42, 'bar_radius': 999, 'bar_height': 40}
+ACCENT_PRESETS = ['#89b4fa', '#b4befe', '#f5c2e7', '#f38ba8', '#fab387', '#a6e3a1', '#94e2d5', '#f9e2af']
+
+# ---------------------------------------------------------------------------
+#  утилиты
+# ---------------------------------------------------------------------------
+
+
+def run(cmd, timeout=8, env=None):
+    e = os.environ.copy()
+    if env:
+        e.update(env)
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=e)
+        return p.returncode, p.stdout or '', p.stderr or ''
+    except Exception as ex:  # noqa: BLE001
+        return 1, '', str(ex)
+
+
+def run_sh(script, timeout=10):
+    return run(['/bin/sh', '-c', script], timeout=timeout)
+
+
+def driftwm_msg(*args, timeout=6):
+    rc, out, _ = run(['driftwm', 'msg', '--json', *args], timeout=timeout)
+    if rc != 0:
+        return None
+    try:
+        return json.loads(out)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def notify(title, body):
+    run(['notify-send', '-a', 'Настройки', title, body], timeout=4)
+
+
+def hex_to_rgb(h):
+    h = h.lstrip('#')
+    if len(h) == 3:
+        h = ''.join(c * 2 for c in h)
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def valid_hex(c):
+    return isinstance(c, str) and re.fullmatch(r'#[0-9a-fA-F]{6}', c) is not None
+
+
+def rgba(c, alpha):
+    r, g, b = hex_to_rgb(c)
+    return f'rgba({r}, {g}, {b}, {alpha})'
+
+
+# ---------------------------------------------------------------------------
+#  мини-правка TOML (точечные замены ключей в секциях)
+# ---------------------------------------------------------------------------
+
+
+def toml_literal(v):
+    if isinstance(v, bool):
+        return 'true' if v else 'false'
+    if isinstance(v, (int, float)):
+        return str(v)
+    s = str(v).replace('\\', '\\\\').replace('"', '\\"')
+    return f'"{s}"'
+
+
+def parse_toml_value(v):
+    v = v.strip()
+    m = re.match(r'^"((?:[^"\\]|\\.)*)"', v)
+    if m:
+        return m.group(1).replace('\\"', '"').replace('\\\\', '\\')
+    v = re.sub(r'\s+#.*$', '', v).strip()
+    if v in ('true', 'false'):
+        return v == 'true'
+    try:
+        return int(v)
+    except ValueError:
+        pass
+    try:
+        return float(v)
+    except ValueError:
+        return v
+
+
+def _set_key_in_block(block, key, value):
+    lit = toml_literal(value)
+    pat = re.compile(r'(?m)^([ \t]*)' + re.escape(key) + r'[ \t]*=.*$')
+    if pat.search(block):
+        return pat.sub(lambda m: f'{m.group(1)}{key} = {lit}', block, count=1)
+    return block.rstrip('\n') + f'\n{key} = {lit}\n'
+
+
+def _section_match(text, section):
+    return re.search(r'(?ms)^(\[' + re.escape(section) + r'\][ \t]*\n)(.*?)(?=^\[|\Z)', text)
+
+
+def toml_set_section(text, section, key, value):
+    m = _section_match(text, section)
+    if m:
+        body = _set_key_in_block(m.group(2), key, value)
+        return text[:m.start()] + m.group(1) + body + text[m.end():]
+    sep = '' if text.endswith('\n') else '\n'
+    return text + f'{sep}\n[{section}]\n{key} = {toml_literal(value)}\n'
+
+
+def toml_get_section(text, section, key, default=None):
+    m = _section_match(text, section)
+    if not m:
+        return default
+    mm = re.search(r'(?m)^[ \t]*' + re.escape(key) + r'[ \t]*=(.*)$', m.group(2))
+    return parse_toml_value(mm.group(1)) if mm else default
+
+
+def toml_set_top(text, key, value):
+    pat = re.compile(r'(?m)^' + re.escape(key) + r'[ \t]*=.*$')
+    if pat.search(text):
+        return pat.sub(f'{key} = {toml_literal(value)}', text, count=1)
+    lines = text.split('\n')
+    for i, line in enumerate(lines):
+        if re.match(r'^\s*\[', line):
+            lines.insert(i, f'{key} = {toml_literal(value)}')
+            return '\n'.join(lines)
+    return text + f'\n{key} = {toml_literal(value)}\n'
+
+
+def toml_get_top(text, key, default=None):
+    mm = re.search(r'(?m)^' + re.escape(key) + r'[ \t]*=(.*)$', text)
+    return parse_toml_value(mm.group(1)) if mm else default
+
+
+def _output_blocks(text):
+    pat = re.compile(r'(?ms)^(\[\[outputs\]\][ \t]*\n)(.*?)(?=^\[|\Z)')
+    for m in pat.finditer(text):
+        mm = re.search(r'(?m)^[ \t]*name[ \t]*=(.*)$', m.group(2))
+        nm = parse_toml_value(mm.group(1)) if mm else None
+        yield m, nm
+
+
+def toml_set_output(text, name, key, value):
+    for m, nm in _output_blocks(text):
+        if nm == name:
+            body = _set_key_in_block(m.group(2), key, value)
+            return text[:m.start()] + m.group(1) + body + text[m.end():]
+    sep = '' if text.endswith('\n') else '\n'
+    return text + f'{sep}\n[[outputs]]\nname = "{name}"\n{key} = {toml_literal(value)}\n'
+
+
+def toml_get_output(text, name, key, default=None):
+    for m, nm in _output_blocks(text):
+        if nm == name:
+            mm = re.search(r'(?m)^[ \t]*' + re.escape(key) + r'[ \t]*=(.*)$', m.group(2))
+            return parse_toml_value(mm.group(1)) if mm else default
+    return default
+
+
+def read_driftwm_cfg():
+    try:
+        return DRIFTWM_CFG.read_text()
+    except OSError:
+        return ''
+
+
+def write_driftwm_cfg(text):
+    DRIFTWM_CFG.write_text(text)
+
+
+def reload_driftwm():
+    driftwm_msg('action', 'reload-config', timeout=4)
+
+
+# ---------------------------------------------------------------------------
+#  внешний вид Waybar / fuzzel / driftwm
+# ---------------------------------------------------------------------------
+
+
+def load_appearance():
+    a = dict(DEFAULT_APPEARANCE)
+    try:
+        data = json.loads(APPEARANCE_FILE.read_text())
+        if isinstance(data, dict):
+            a.update({k: data[k] for k in a if k in data})
+    except Exception:  # noqa: BLE001
+        pass
+    if not valid_hex(a.get('accent')):
+        a['accent'] = DEFAULT_APPEARANCE['accent']
+    try:
+        a['glass_alpha'] = max(0.10, min(0.95, float(a['glass_alpha'])))
+        a['bar_radius'] = int(a['bar_radius'])
+        a['bar_height'] = max(32, min(64, int(a['bar_height'])))
+    except Exception:  # noqa: BLE001
+        a.update(DEFAULT_APPEARANCE)
+    return a
+
+
+def save_appearance(a):
+    APPEARANCE_FILE.write_text(json.dumps(a, ensure_ascii=False, indent=2))
+
+
+def render_waybar():
+    """Перерисовать style.css из шаблона и обновить высоту бара/акцент fuzzel."""
+    a = load_appearance()
+    try:
+        tpl = WAYBAR_TPL.read_text()
+    except OSError:
+        tpl = WAYBAR_CSS.read_text()
+    css = tpl
+    css = css.replace('__ACCENT_A_28__', rgba(a['accent'], 0.28))
+    css = css.replace('__ACCENT_A_92__', rgba(a['accent'], 0.92))
+    css = css.replace('__ACCENT__', a['accent'])
+    css = css.replace('__GLASS_BG__', rgba('#121424', a['glass_alpha']))
+    rad = '999px' if a['bar_radius'] >= 999 else f"{int(a['bar_radius'])}px"
+    css = css.replace('__BAR_RADIUS__', rad)
+    WAYBAR_CSS.write_text(css)
+
+    try:
+        cfg = WAYBAR_CFG.read_text()
+        cfg = re.sub(r'("height"\s*:\s*)\d+', lambda m: m.group(1) + str(int(a['bar_height'])), cfg, count=1)
+        WAYBAR_CFG.write_text(cfg)
+    except OSError:
+        pass
+
+    try:
+        ini = FUZZEL_INI.read_text()
+        hx = a['accent'].lstrip('#')
+        ini = re.sub(r'(?m)^(prompt|match)=.*$', lambda m: f'{m.group(1)}={hx}ff', ini)
+        ini = re.sub(r'(?m)^selection=.*$', f'selection={hx}40', ini)
+        ini = re.sub(r'(?m)^border=.*$', f'border={hx}59', ini)
+        FUZZEL_INI.write_text(ini)
+    except OSError:
+        pass
+
+
+def restart_waybar():
+    run(['pkill', '-x', 'waybar'], timeout=3)
+    time.sleep(0.35)
+    env = os.environ.copy()
+    env['LANG'] = 'ru_RU.UTF-8'
+    env.setdefault('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')
+    try:
+        subprocess.Popen(['waybar'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         env=env, start_new_session=True)
+    except Exception as ex:  # noqa: BLE001
+        return str(ex)
+    return None
+
+
+def wm_state():
+    t = read_driftwm_cfg()
+    return {
+        'corner_radius': toml_get_section(t, 'decorations', 'corner_radius', 22),
+        'opacity': toml_get_section(t, 'decorations', 'opacity', 0.87),
+        'opacity_focused': toml_get_section(t, 'decorations', 'opacity_focused', 0.94),
+        'blur': bool(toml_get_section(t, 'decorations', 'blur', True)),
+        'blur_radius': toml_get_section(t, 'effects', 'blur_radius', 5),
+        'blur_strength': toml_get_section(t, 'effects', 'blur_strength', 1.35),
+        'animation_speed': toml_get_section(t, 'effects', 'animation_speed', 0.32),
+        'focus_follows_mouse': bool(toml_get_top(t, 'focus_follows_mouse', False)),
+        'snap': bool(toml_get_section(t, 'snap', 'enabled', True)),
+        'layout': str(toml_get_section(t, 'input.keyboard', 'layout', 'us')),
+        'layout_independent': bool(toml_get_section(t, 'input.keyboard', 'layout_independent', True)),
+    }
+
+
+def set_wm(p):
+    t = read_driftwm_cfg()
+    num = lambda k, lo, hi, cast=float: max(lo, min(hi, cast(p[k])))  # noqa: E731
+    if 'corner_radius' in p:
+        t = toml_set_section(t, 'decorations', 'corner_radius', num('corner_radius', 0, 40, int))
+    if 'opacity' in p:
+        t = toml_set_section(t, 'decorations', 'opacity', round(num('opacity', 0.30, 1.0), 2))
+    if 'opacity_focused' in p:
+        t = toml_set_section(t, 'decorations', 'opacity_focused', round(num('opacity_focused', 0.30, 1.0), 2))
+    if 'blur' in p:
+        t = toml_set_section(t, 'decorations', 'blur', bool(p['blur']))
+    if 'blur_radius' in p:
+        t = toml_set_section(t, 'effects', 'blur_radius', num('blur_radius', 1, 10, int))
+    if 'blur_strength' in p:
+        t = toml_set_section(t, 'effects', 'blur_strength', round(num('blur_strength', 1.0, 3.0), 2))
+    if 'animation_speed' in p:
+        t = toml_set_section(t, 'effects', 'animation_speed', round(num('animation_speed', 0.05, 1.0), 2))
+    if 'focus_follows_mouse' in p:
+        t = toml_set_top(t, 'focus_follows_mouse', bool(p['focus_follows_mouse']))
+    if 'snap' in p:
+        t = toml_set_section(t, 'snap', 'enabled', bool(p['snap']))
+    if 'layout' in p:
+        lay = re.sub(r'[^a-zA-Z0-9_,]', '', str(p['layout'])) or 'us'
+        t = toml_set_section(t, 'input.keyboard', 'layout', lay)
+    if 'layout_independent' in p:
+        t = toml_set_section(t, 'input.keyboard', 'layout_independent', bool(p['layout_independent']))
+    write_driftwm_cfg(t)
+    reload_driftwm()
+    time.sleep(0.25)
+    return {'ok': True}
+
+
+def set_waybar(p):
+    a = load_appearance()
+    if 'accent' in p and valid_hex(str(p['accent'])):
+        a['accent'] = str(p['accent'])
+    if 'glass_alpha' in p:
+        a['glass_alpha'] = round(max(0.10, min(0.95, float(p['glass_alpha']))), 2)
+    if 'bar_radius' in p:
+        a['bar_radius'] = max(12, min(999, int(p['bar_radius'])))
+    if 'bar_height' in p:
+        a['bar_height'] = max(32, min(64, int(p['bar_height'])))
+    save_appearance(a)
+    render_waybar()
+    err = restart_waybar()
+    if err:
+        return {'ok': False, 'error': err}
+    time.sleep(0.6)
+    return {'ok': True}
+
+
+# ---------------------------------------------------------------------------
+#  обои
+# ---------------------------------------------------------------------------
+
+
+def wallpaper_state():
+    cur_type, cur_file = 'image', ''
+    try:
+        for line in (SHELL_DIR / 'wallpaper.conf').read_text().splitlines():
+            if line.startswith('TYPE='):
+                cur_type = line.split('=', 1)[1].strip()
+            elif line.startswith('FILE='):
+                cur_file = line.split('=', 1)[1].strip()
+    except OSError:
+        pass
+    files = []
+    exts = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif', '.mp4', '.webm', '.mkv', '.mov', '.m4v', '.avi'}
+    vids = {'.mp4', '.webm', '.mkv', '.mov', '.m4v', '.avi', '.gif'}
+    try:
+        for f in sorted(WALL_DIR.iterdir()):
+            if f.is_file() and f.suffix.lower() in exts:
+                files.append({'name': f.name, 'path': str(f), 'video': f.suffix.lower() in vids})
+    except OSError:
+        pass
+    if cur_file and not Path(cur_file).exists():
+        cur_file = ''
+    return {'type': cur_type, 'file': cur_file, 'dir': str(WALL_DIR), 'files': files}
+
+
+def wallpaper_set(file=None):
+    if file:
+        rc, out, err = run([str(SETTINGS_SCRIPT), 'set', str(file)], timeout=10)
+        if rc != 0:
+            return {'ok': False, 'error': (err or out).strip() or 'не удалось применить обои'}
+    else:
+        rc, out, err = run([str(SETTINGS_SCRIPT), 'apply'], timeout=10)
+        if rc != 0:
+            return {'ok': False, 'error': (err or out).strip() or 'не удалось применить обои'}
+    time.sleep(0.4)
+    return {'ok': True}
+
+
+def pick_wallpaper():
+    if not shutil.which('zenity'):
+        return {'ok': False, 'error': 'zenity не установлен (pacman -S zenity)'}
+    rc, out, err = run([
+        'zenity', '--file-selection', '--title=Выберите обои: картинка или видео',
+        f'--filename={HOME}/',
+        '--file-filter=Картинки и видео | *.png *.jpg *.jpeg *.webp *.bmp *.gif *.mp4 *.webm *.mkv *.mov *.m4v *.avi',
+        '--file-filter=Все файлы | *',
+    ], timeout=300)
+    if rc != 0 or not out.strip():
+        return {'ok': True, 'cancelled': True}
+    return wallpaper_set(out.strip())
+
+
+def open_wallpaper_dir():
+    env = os.environ.copy()
+    try:
+        subprocess.Popen(['kitty', '-1', '--class', 'driftwm-wallpaper', '-T', 'Обои — папка', '-d', str(WALL_DIR)],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+    except Exception as ex:  # noqa: BLE001
+        return {'ok': False, 'error': str(ex)}
+    return {'ok': True}
+
+
+# ---------------------------------------------------------------------------
+#  экран: разрешение / частота (EDID) / масштаб
+# ---------------------------------------------------------------------------
+
+
+def edid_modes(name):
+    modes = set()
+    for edid in glob.glob(f'/sys/class/drm/card*-{name}/edid'):
+        if shutil.which('edid-decode'):
+            rc, out, _ = run(['edid-decode', edid], timeout=6)
+            for m in re.finditer(r'(\d{3,5})x(\d{3,5})\s+([0-9]+(?:\.[0-9]+)?)\s+Hz', out):
+                modes.add((int(m.group(1)), int(m.group(2)), int(round(float(m.group(3))))))
+        if not modes:
+            mf = edid.replace('/edid', '/modes')
+            try:
+                for line in Path(mf).read_text().split():
+                    mm = re.match(r'(\d+)x(\d+)', line)
+                    if mm:
+                        modes.add((int(mm.group(1)), int(mm.group(2)), 60))
+            except OSError:
+                pass
+    return sorted(modes, key=lambda t: (-t[0], -t[1], -t[2]))
+
+
+def displays_state():
+    st = driftwm_msg('state')
+    outs = ((st or {}).get('Ok') or {}).get('State', {}).get('outputs', []) if isinstance(st, dict) else []
+    cfg = read_driftwm_cfg()
+    res = []
+    for o in outs:
+        name = o.get('name', '?')
+        modes = edid_modes(name)
+        mode_cfg = toml_get_output(cfg, name, 'mode', 'preferred')
+        scale_cfg = toml_get_output(cfg, name, 'scale', 1.0)
+        res.append({
+            'name': name,
+            'size': o.get('size', []),
+            'zoom': o.get('zoom', 1.0),
+            'active': bool(o.get('active')),
+            'mode': str(mode_cfg),
+            'scale': float(scale_cfg) if scale_cfg is not None else 1.0,
+            'modes': [{'res': f'{w}x{h}', 'hz': hz, 'w': w, 'h': h} for (w, h, hz) in modes],
+        })
+    return res
+
+
+def display_set(p):
+    name = str(p.get('name', ''))
+    if not name:
+        return {'ok': False, 'error': 'не указан монитор'}
+    cfg = read_driftwm_cfg()
+    mode = str(p.get('mode', '')).strip()
+    if mode and mode != 'preferred':
+        if not re.fullmatch(r'\d{3,5}x\d{3,5}(@\d{2,3})?', mode):
+            return {'ok': False, 'error': f'неверный формат режима: {mode}'}
+        cfg = toml_set_output(cfg, name, 'mode', mode)
+    try:
+        scale = float(p.get('scale', 1.0))
+        if not (0.5 <= scale <= 4.0):
+            raise ValueError
+        cfg = toml_set_output(cfg, name, 'scale', round(scale, 2))
+    except (TypeError, ValueError):
+        return {'ok': False, 'error': 'неверный масштаб'}
+    write_driftwm_cfg(cfg)
+    reload_driftwm()
+    time.sleep(0.8)
+    return {'ok': True}
+
+
+# ---------------------------------------------------------------------------
+#  Wi-Fi (NetworkManager / nmcli)
+# ---------------------------------------------------------------------------
+
+
+def _nm_running():
+    if not shutil.which('nmcli'):
+        return False
+    return run(['nmcli', '-t', '-f', 'RUNNING', 'general'], timeout=5)[1].strip() == 'running'
+
+
+def _nm_devices():
+    devs = []
+    rc, out, _ = run(['nmcli', '-t', '-e', 'no', '-f', 'DEVICE,TYPE,STATE,CONNECTION', 'device', 'status'], timeout=6)
+    for line in out.splitlines():
+        parts = line.split(':')
+        if len(parts) < 4:
+            continue
+        devs.append({'device': parts[0], 'type': parts[1], 'state': parts[2], 'connection': parts[3]})
+    return devs
+
+
+def _wifi_networks():
+    nets = {}
+    rc, out, _ = run(['nmcli', '-t', '-e', 'no', '-f', 'IN-USE,SSID,SIGNAL,SECURITY',
+                      'dev', 'wifi', 'list', '--rescan', 'no'], timeout=10)
+    for line in out.splitlines():
+        parts = line.split(':')
+        if len(parts) < 4:
+            continue
+        act = parts[0].strip() in ('*', 'yes')
+        ssid = ':'.join(parts[1:-2])
+        if not ssid:
+            continue
+        try:
+            sig = int(parts[-2])
+        except ValueError:
+            sig = 0
+        sec = parts[-1].strip()
+        if ssid in nets:
+            nets[ssid]['signal'] = max(nets[ssid]['signal'], sig)
+            nets[ssid]['active'] = nets[ssid]['active'] or act
+        else:
+            nets[ssid] = {'ssid': ssid, 'signal': sig, 'security': sec, 'active': act}
+    return sorted(nets.values(), key=lambda n: (not n['active'], -n['signal']))
+
+
+def wifi_state():
+    if not shutil.which('nmcli'):
+        return {'available': False, 'running': False, 'reason': 'nmcli не установлен'}
+    if not _nm_running():
+        return {'available': True, 'running': False, 'radio': False, 'device': None,
+                'ethernet': [], 'connected': None, 'networks': []}
+    radio = run(['nmcli', 'radio', 'wifi'], timeout=5)[1].strip() == 'enabled'
+    devs = _nm_devices()
+    wdev = next((d['device'] for d in devs if d['type'] == 'wifi'), None)
+    eth = [d['connection'] or d['device'] for d in devs if d['type'] != 'wifi' and d['state'] == 'connected'
+           and d['type'] != 'loopback']
+    networks = _wifi_networks() if (wdev and radio) else []
+    connected = next((n['ssid'] for n in networks if n['active']), None)
+    return {'available': True, 'running': True, 'radio': radio, 'device': wdev,
+            'ethernet': eth, 'connected': connected, 'networks': networks}
+
+
+def wifi_action(p):
+    act = p.get('action')
+    if not _nm_running():
+        if act == 'start':
+            rc, out, err = run(['sudo', '-n', 'systemctl', 'start', 'NetworkManager'], timeout=10)
+            time.sleep(1.0)
+            return {'ok': rc == 0, 'error': None if rc == 0 else 'не удалось запустить NetworkManager'}
+        return {'ok': False, 'error': 'NetworkManager не запущен'}
+    dev = next((d['device'] for d in _nm_devices() if d['type'] == 'wifi'), None)
+    if act in ('on', 'off'):
+        run(['nmcli', 'radio', 'wifi', act], timeout=8)
+        time.sleep(0.6)
+        return {'ok': True}
+    if act == 'rescan':
+        if not dev:
+            return {'ok': False, 'error': 'Wi-Fi адаптер не найден (в ВМ только проводная сеть)'}
+        run(['nmcli', 'radio', 'wifi', 'on'], timeout=6)
+        run(['nmcli', 'device', 'wifi', 'rescan'], timeout=8)
+        time.sleep(1.6)
+        return {'ok': True}
+    if act == 'disconnect':
+        if not dev:
+            return {'ok': False, 'error': 'Wi-Fi адаптер не найден'}
+        run(['nmcli', 'device', 'disconnect', dev], timeout=8)
+        time.sleep(0.6)
+        return {'ok': True}
+    if act == 'connect':
+        ssid = str(p.get('ssid', ''))
+        if not ssid:
+            return {'ok': False, 'error': 'не указана сеть'}
+        if not dev:
+            return {'ok': False, 'error': 'Wi-Fi адаптер не найден (в ВМ только проводная сеть eth0)'}
+        pw = p.get('password') or None
+        run(['nmcli', 'radio', 'wifi', 'on'], timeout=6)
+        cmd = ['nmcli', '-w', '25', 'device', 'wifi', 'connect', ssid]
+        if pw:
+            cmd += ['password', str(pw)]
+        rc, out, err = run(cmd, timeout=35)
+        if rc == 0:
+            time.sleep(0.8)
+            return {'ok': True, 'message': f'Подключено к «{ssid}»'}
+        msg = ((err or out).strip().splitlines() or ['ошибка подключения'])[-1]
+        low = (out + err).lower()
+        if not pw:
+            return {'ok': False, 'need_password': True, 'error': msg,
+                    'message': 'Сеть требует пароль' if 'secret' in low or 'password' in low or 'psk' in low else msg}
+        return {'ok': False, 'error': msg}
+    return {'ok': False, 'error': f'неизвестное действие: {act}'}
+
+
+# ---------------------------------------------------------------------------
+#  Bluetooth (bluetoothctl)
+# ---------------------------------------------------------------------------
+
+
+def _btc(*args, timeout=3):
+    return run(['timeout', str(timeout), 'bluetoothctl', *args], timeout=timeout + 2)
+
+
+def _bt_devices_parse(out):
+    res = []
+    for line in out.splitlines():
+        m = re.match(r'Device ([0-9A-Fa-f:]{17}) (.+)', line.strip())
+        if m:
+            res.append({'mac': m.group(1), 'name': m.group(2)})
+    return res
+
+
+def bt_state():
+    if not shutil.which('bluetoothctl'):
+        return {'available': False, 'service': False, 'ready': False, 'powered': False, 'devices': []}
+    service = run(['systemctl', 'is-active', 'bluetooth'], timeout=3)[1].strip() == 'active'
+    powered, ready, devices = False, False, []
+    if service:
+        ready = bool(_btc('list')[1].strip())
+        if ready:
+            powered = re.search(r'Powered:\s*yes', _btc('show')[1]) is not None
+            connected = _bt_devices_parse(_btc('devices', 'Connected')[1])
+            paired = _bt_devices_parse(_btc('devices', 'Paired')[1])
+            seen = set()
+            for d in connected:
+                devices.append({**d, 'state': 'connected', 'paired': True})
+                seen.add(d['mac'])
+            for d in paired:
+                if d['mac'] in seen:
+                    continue
+                devices.append({**d, 'state': 'disconnected', 'paired': True})
+                seen.add(d['mac'])
+            for d in _bt_devices_parse(_btc('devices')[1]):
+                if d['mac'] in seen:
+                    continue
+                devices.append({**d, 'state': 'new', 'paired': False})
+    return {'available': True, 'service': service, 'ready': ready, 'powered': powered, 'devices': devices}
+
+
+def bt_action(p):
+    act = p.get('action')
+    if act == 'start_service':
+        rc, out, err = run(['sudo', '-n', 'systemctl', 'start', 'bluetooth'], timeout=10)
+        time.sleep(1.0)
+        if rc != 0:
+            return {'ok': False, 'error': 'sudo: systemctl start bluetooth не выполнен'}
+        return {'ok': True}
+    if not shutil.which('bluetoothctl'):
+        return {'ok': False, 'error': 'bluez-utils не установлен'}
+    st = bt_state()
+    if not st['service']:
+        return {'ok': False, 'error': 'Служба bluetooth не запущена'}
+    if not st['ready']:
+        return {'ok': False, 'error': 'Bluetooth-адаптер не найден (в ВМ его нет)'}
+    if act in ('on', 'off'):
+        _btc('power', act, timeout=5)
+        time.sleep(0.5)
+        return {'ok': True}
+    if act == 'scan':
+        run(['timeout', '12', 'bluetoothctl', '--timeout', '8', 'scan', 'on'], timeout=14)
+        return {'ok': True}
+    mac = str(p.get('mac', ''))
+    if not re.fullmatch(r'[0-9A-Fa-f:]{17}', mac):
+        return {'ok': False, 'error': 'неверный MAC'}
+    if act == 'connect':
+        rc, out, err = _btc('connect', mac, timeout=8)
+        if 'Connection successful' in out or 'AlreadyExists' in out or rc == 0 and 'Failed' not in out:
+            return {'ok': True, 'message': 'Подключено'}
+        _btc('pair', mac, timeout=8)
+        _btc('trust', mac, timeout=5)
+        rc, out, err = _btc('connect', mac, timeout=8)
+        if 'Connection successful' in out or 'AlreadyExists' in out:
+            return {'ok': True, 'message': 'Подключено'}
+        msg = next((ln for ln in out.splitlines() if 'Failed' in ln or 'not available' in ln), 'не удалось подключиться')
+        return {'ok': False, 'error': msg}
+    if act == 'disconnect':
+        _btc('disconnect', mac, timeout=6)
+        return {'ok': True}
+    return {'ok': False, 'error': f'неизвестное действие: {act}'}
+
+
+# ---------------------------------------------------------------------------
+#  звук, уведомления, система
+# ---------------------------------------------------------------------------
+
+
+def audio_state():
+    if not shutil.which('wpctl'):
+        return {'available': False}
+    rc, out, _ = run(['wpctl', 'get-volume', '@DEFAULT_AUDIO_SINK@'], timeout=4)
+    if rc != 0 or 'Volume' not in out:
+        return {'available': False}
+    m = re.search(r'Volume:\s*([0-9.]+)', out)
+    return {'available': True, 'volume': float(m.group(1)) if m else 0.0, 'muted': '[MUTED]' in out}
+
+
+def audio_action(p):
+    st = audio_state()
+    if not st.get('available'):
+        return {'ok': False, 'error': 'Аудиовыход не найден (в ВМ нет звуковой карты — запустите QEMU с VM_AUDIO=1)'}
+    if 'volume' in p:
+        v = max(0.0, min(1.5, float(p['volume'])))
+        run(['wpctl', 'set-volume', '@DEFAULT_AUDIO_SINK@', f'{v:.2f}'], timeout=4)
+    if 'mute' in p:
+        run(['wpctl', 'set-mute', '@DEFAULT_AUDIO_SINK@', '1' if p['mute'] else '0'], timeout=4)
+    time.sleep(0.15)
+    return {'ok': True}
+
+
+def notifications_state():
+    dnd = run(['timeout', '2', 'swaync-client', '-D', '-sw'], timeout=4)[1].strip() == 'true'
+    cnt = run(['timeout', '2', 'swaync-client', '-c', '-sw'], timeout=4)[1].strip()
+    try:
+        count = int(cnt)
+    except ValueError:
+        count = 0
+    return {'dnd': dnd, 'count': count}
+
+
+def notifications_action(p):
+    act = p.get('action')
+    if act == 'dnd_on':
+        run(['swaync-client', '-dn', '-sw'], timeout=4)
+    elif act == 'dnd_off':
+        run(['swaync-client', '-df', '-sw'], timeout=4)
+    elif act == 'toggle':
+        run(['swaync-client', '-d', '-sw'], timeout=4)
+    elif act == 'clear':
+        run(['swaync-client', '-C', '-sw'], timeout=4)
+    elif act == 'center':
+        run(['swaync-client', '-t', '-sw'], timeout=4)
+    else:
+        return {'ok': False, 'error': f'неизвестное действие: {act}'}
+    time.sleep(0.25)
+    return {'ok': True}
+
+
+def _ver(cmd, regex=r'([0-9]+\.[0-9]+(?:\.[0-9]+)?)'):
+    rc, out, err = run(cmd, timeout=4)
+    m = re.search(regex, out + '\n' + err)
+    return m.group(1) if m else '?'
+
+
+def system_state():
+    up = ''
+    try:
+        sec = float(Path('/proc/uptime').read_text().split()[0])
+        up = f'{int(sec // 3600)} ч {int(sec % 3600 // 60)} мин'
+    except Exception:  # noqa: BLE001
+        pass
+    return {
+        'hostname': socket.gethostname(),
+        'kernel': os.uname().release,
+        'uptime': up,
+        'versions': {
+            'driftwm': _ver(['driftwm', '--version']),
+            'waybar': _ver(['waybar', '--version'], r'Waybar\s+v?([0-9]+(?:\.[0-9]+)+)'),
+            'kitty': _ver(['kitty', '--version']),
+            'fuzzel': _ver(['fuzzel', '--version']),
+            'mpvpaper': _ver(['pacman', '-Q', 'mpvpaper'], r'mpvpaper\s+([0-9][^\s-]*)'),
+        },
+    }
+
+
+def system_action(p):
+    act = p.get('action')
+    if act == 'restart_bar':
+        err = restart_waybar()
+        return {'ok': err is None, 'error': err}
+    if act == 'reload_config':
+        reload_driftwm()
+        return {'ok': True, 'message': 'Конфиг driftwm перечитан'}
+    if act == 'open_config_dir':
+        try:
+            subprocess.Popen(['kitty', '-1', '--class', 'driftwm-settings', '-T', 'Конфиги driftwm',
+                              '-d', str(CONFIG / 'driftwm')], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        except Exception as ex:  # noqa: BLE001
+            return {'ok': False, 'error': str(ex)}
+        return {'ok': True}
+    if act == 'lock':
+        try:
+            subprocess.Popen(['swaylock', '-f', '-c', '000000', '-kl'], start_new_session=True)
+        except Exception as ex:  # noqa: BLE001
+            return {'ok': False, 'error': str(ex)}
+        return {'ok': True}
+    return {'ok': False, 'error': f'неизвестное действие: {act}'}
+
+
+# ---------------------------------------------------------------------------
+#  сборка полного состояния и диспетчер команд
+# ---------------------------------------------------------------------------
+
+
+def full_state():
+    try:
+        wm = wm_state()
+    except Exception:  # noqa: BLE001
+        wm = {}
+    try:
+        wb = load_appearance()
+    except Exception:  # noqa: BLE001
+        wb = dict(DEFAULT_APPEARANCE)
+    return {
+        'ok': True,
+        'waybar': wb,
+        'accentPresets': ACCENT_PRESETS,
+        'wm': wm,
+        'wallpaper': wallpaper_state(),
+        'displays': displays_state(),
+        'wifi': wifi_state(),
+        'bt': bt_state(),
+        'audio': audio_state(),
+        'notifications': notifications_state(),
+        'system': system_state(),
+        'settingsScript': str(SETTINGS_SCRIPT),
+    }
+
+
+def dispatch(req):
+    cmd = req.get('cmd')
+    try:
+        if cmd == 'state':
+            return full_state()
+        if cmd == 'set_wm':
+            return set_wm(req)
+        if cmd == 'set_waybar':
+            return set_waybar(req)
+        if cmd == 'wallpaper_set':
+            return wallpaper_set(req.get('file'))
+        if cmd == 'wallpaper_pick':
+            return pick_wallpaper()
+        if cmd == 'wallpaper_opendir':
+            return open_wallpaper_dir()
+        if cmd == 'display_set':
+            return display_set(req)
+        if cmd == 'wifi':
+            return wifi_action(req)
+        if cmd == 'bt':
+            return bt_action(req)
+        if cmd == 'audio':
+            return audio_action(req)
+        if cmd == 'notifications':
+            return notifications_action(req)
+        if cmd == 'system':
+            return system_action(req)
+        if cmd == 'quit':
+            GLib.idle_add(Gtk.main_quit)
+            return {'ok': True}
+        if cmd == 'test_notify':
+            notify('Тест уведомлений', 'Это проверка из «Настроек driftwm»')
+            return {'ok': True}
+        return {'ok': False, 'error': f'неизвестная команда: {cmd}'}
+    except Exception as ex:  # noqa: BLE001
+        return {'ok': False, 'error': f'{type(ex).__name__}: {ex}'}
+
+
+# ---------------------------------------------------------------------------
+#  GTK3 + WebKit2GTK окно
+# ---------------------------------------------------------------------------
+
+
+class SettingsWindow(Gtk.Window):
+    def __init__(self, page=None):
+        super().__init__(title='Настройки driftwm')
+        self.set_default_size(1140, 760)
+        self.set_size_request(840, 560)
+        self.set_decorated(False)  # без системной шапки: driftwm рисует скругления/тень
+        GLib.set_prgname('driftwm-settings')
+        GLib.set_application_name('Настройки driftwm')
+
+        self.manager = WebKit2.UserContentManager()
+        self.manager.register_script_message_handler('backend')
+        self.manager.connect('script-message-received::backend', self._on_message)
+        self.webview = WebKit2.WebView.new_with_user_content_manager(self.manager)
+        try:
+            self.webview.get_settings().set_allow_file_access_from_file_urls(True)
+            self.webview.get_settings().set_enable_developer_extras(False)
+            self.webview.get_settings().set_javascript_can_access_clipboard(False)
+            self.webview.get_settings().set_enable_back_forward_navigation_gestures(False)
+        except Exception:  # noqa: BLE001
+            pass
+        self.webview.set_background_color(Gdk_rgba(0, 0, 0, 0))
+        self.webview.connect('decide-policy', self._on_decide_policy)
+        index = APPDIR / 'index.html'
+        uri = index.as_uri() + (('#' + page) if page else '')
+        self.webview.load_uri(uri)
+        self.add(self.webview)
+        self.connect('delete-event', lambda *a: Gtk.main_quit() or False)
+
+    def _on_decide_policy(self, view, decision, decision_type):
+        try:
+            if decision_type == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
+                uri = decision.get_navigation_action().get_request().get_uri()
+                if not uri.startswith('file://'):
+                    decision.ignore()
+                    return True
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
+    def _on_message(self, manager, result):
+        try:
+            js = result.get_js_value() if hasattr(result, 'get_js_value') else result
+            raw = js.to_string()
+            req = json.loads(raw)
+        except Exception:  # noqa: BLE001
+            return
+        rid = req.get('id')
+        threading.Thread(target=self._handle_thread, args=(rid, req), daemon=True).start()
+
+    def _handle_thread(self, rid, req):
+        resp = dispatch(req)
+        resp['id'] = rid
+        payload = json.dumps(resp, ensure_ascii=True)
+        js = 'window.__fromBackend(' + json.dumps(payload) + ');'
+        GLib.idle_add(self._send_js, js)
+
+    def _send_js(self, js):
+        try:
+            self.webview.run_javascript(js, None, None)
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
+
+def Gdk_rgba(r, g, b, a):
+    from gi.repository import Gdk
+    c = Gdk.RGBA()
+    c.red, c.green, c.blue, c.alpha = r, g, b, a
+    return c
+
+
+def main():
+    page = None
+    args = sys.argv[1:]
+    if '--page' in args:
+        i = args.index('--page')
+        if i + 1 < len(args):
+            page = args[i + 1]
+    win = SettingsWindow(page=page)
+    win.show_all()
+    Gtk.main()
+
+
+if __name__ == '__main__':
+    main()
+EOF_APP_PY
+
+write_file "$HOME/.local/share/driftwm-settings/index.html" 644 <<'EOF_APP_HTML'
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Настройки driftwm</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-logo">✦</div>
+      <div class="brand-text">
+        <div class="brand-name">driftwm</div>
+        <div class="brand-sub">Настройки системы</div>
+      </div>
+    </div>
+    <div class="search-wrap">
+      <span class="search-ico">󰍉</span>
+      <input id="search" type="text" placeholder="Поиск настроек…" autocomplete="off" spellcheck="false">
+    </div>
+    <nav id="nav">
+      <button class="nav-item" data-page="appearance"><span class="ni">󰏘</span>Внешний вид</button>
+      <button class="nav-item" data-page="display"><span class="ni">󰍹</span>Экран</button>
+      <button class="nav-item" data-page="wifi"><span class="ni">󰤨</span>Wi-Fi и сеть</button>
+      <button class="nav-item" data-page="bluetooth"><span class="ni">󰂯</span>Bluetooth</button>
+      <button class="nav-item" data-page="audio"><span class="ni">󰕾</span>Звук</button>
+      <button class="nav-item" data-page="notifications"><span class="ni">󰂚</span>Уведомления</button>
+      <button class="nav-item" data-page="keyboard"><span class="ni">󰌌</span>Клавиатура</button>
+      <button class="nav-item" data-page="system"><span class="ni">󰒓</span>Система</button>
+    </nav>
+    <div class="sidebar-foot">
+      <span class="dot"></span> driftwm <span id="ver-driftwm">…</span>
+    </div>
+  </aside>
+
+  <main>
+    <header class="topbar">
+      <div class="topbar-title">
+        <h1 id="page-title">Внешний вид</h1>
+        <span id="page-sub" class="sub">Обои, акцент, стекло и окна</span>
+      </div>
+      <div class="topbar-actions">
+        <button class="icon-btn" id="btn-refresh" title="Обновить состояние">󰑓</button>
+        <button class="icon-btn" id="btn-close" title="Закрыть">✕</button>
+      </div>
+    </header>
+    <div class="content" id="content">
+      <!-- Внешний вид -->
+      <section class="page" data-page="appearance">
+        <div class="card">
+          <div class="card-head"><h2>Акцентный цвет</h2><span class="muted">цвет стекла, закладок и лаунчера</span></div>
+          <div class="swatches" id="swatches"></div>
+          <div class="row">
+            <div class="row-label"><b>Свой цвет</b><span>HEX, например #89b4fa</span></div>
+            <div class="row-ctl"><input id="accent-custom" type="color" value="#89b4fa"><code id="accent-hex">#89b4fa</code></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Обои</h2><span class="muted">картинка или живое видео (mp4 / webm)</span></div>
+          <div class="row">
+            <div class="row-label"><b>Сейчас</b><span id="wall-current">—</span></div>
+            <div class="row-ctl">
+              <button class="btn" id="wall-pick-image">󰋩 Картинка…</button>
+              <button class="btn" id="wall-pick-video">󰕧 Видео…</button>
+              <button class="btn ghost" id="wall-opendir">󰉋 Папка</button>
+            </div>
+          </div>
+          <div class="wall-grid" id="wall-grid"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Окна и эффекты</h2><span class="muted">driftwm · config.toml</span></div>
+          <div class="row">
+            <div class="row-label"><b>Скругление окон</b><span>corner_radius, px</span></div>
+            <div class="row-ctl"><input type="range" id="wm-corner" min="0" max="32" step="1"><span class="val" id="v-wm-corner"></span></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Прозрачность активного окна</b><span>opacity_focused</span></div>
+            <div class="row-ctl"><input type="range" id="wm-op-f" min="0.4" max="1" step="0.01"><span class="val" id="v-wm-op-f"></span></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Прозрачность неактивного окна</b><span>opacity</span></div>
+            <div class="row-ctl"><input type="range" id="wm-op" min="0.4" max="1" step="0.01"><span class="val" id="v-wm-op"></span></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Размытие фона окон</b><span>blur — Liquid Glass</span></div>
+            <div class="row-ctl"><label class="switch"><input type="checkbox" id="wm-blur"><span></span></label></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Сила размытия</b><span>blur_radius · чем больше, тем мягче</span></div>
+            <div class="row-ctl"><input type="range" id="wm-blur-r" min="1" max="10" step="1"><span class="val" id="v-wm-blur-r"></span></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Скорость анимаций</b><span>animation_speed: меньше — плавнее</span></div>
+            <div class="row-ctl"><input type="range" id="wm-anim" min="0.05" max="1" step="0.01"><span class="val" id="v-wm-anim"></span></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Фокус следует за курсором</b><span>focus_follows_mouse</span></div>
+            <div class="row-ctl"><label class="switch"><input type="checkbox" id="wm-follow"><span></span></label></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Прилипание окон</b><span>snap.enabled</span></div>
+            <div class="row-ctl"><label class="switch"><input type="checkbox" id="wm-snap"><span></span></label></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Верхняя панель</h2><span class="muted">Liquid Glass · Waybar</span></div>
+          <div class="row">
+            <div class="row-label"><b>Прозрачность стекла</b><span>фон капсул панели</span></div>
+            <div class="row-ctl"><input type="range" id="wb-alpha" min="0.1" max="0.95" step="0.01"><span class="val" id="v-wb-alpha"></span></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Скругление капсул</b><span>999 = пилюля</span></div>
+            <div class="row-ctl"><input type="range" id="wb-radius" min="14" max="999" step="1"><span class="val" id="v-wb-radius"></span></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Высота панели</b><span>px</span></div>
+            <div class="row-ctl"><input type="range" id="wb-height" min="32" max="60" step="1"><span class="val" id="v-wb-height"></span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Экран -->
+      <section class="page" data-page="display">
+        <div class="card notice" id="display-note">
+          <span class="ni">󰍹</span>
+          <div>Разрешение и частота обновления берутся из EDID монитора (<code>edid-decode</code>),
+          масштаб — из <code>[[outputs]]</code> driftwm. Изменения применяются сразу (reload-config).</div>
+        </div>
+        <div id="display-cards"></div>
+      </section>
+
+      <!-- Wi-Fi -->
+      <section class="page" data-page="wifi">
+        <div class="card" id="wifi-card"></div>
+      </section>
+
+      <!-- Bluetooth -->
+      <section class="page" data-page="bluetooth">
+        <div class="card" id="bt-card"></div>
+      </section>
+
+      <!-- Звук -->
+      <section class="page" data-page="audio">
+        <div class="card" id="audio-card"></div>
+      </section>
+
+      <!-- Уведомления -->
+      <section class="page" data-page="notifications">
+        <div class="card" id="notif-card"></div>
+      </section>
+
+      <!-- Клавиатура -->
+      <section class="page" data-page="keyboard">
+        <div class="card">
+          <div class="card-head"><h2>Раскладка клавиатуры</h2><span class="muted">input.keyboard · XKB</span></div>
+          <div class="row">
+            <div class="row-label"><b>Раскладки</b><span>через запятую по порядку: <code>us,ru</code>; первая — основная</span></div>
+            <div class="row-ctl"><input type="text" id="kb-layout" class="text-input" placeholder="us,ru" spellcheck="false"><button class="btn" id="kb-apply">Применить</button></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Хоткеи не зависят от раскладки</b><span>Super-комбинации работают и в русской раскладке</span></div>
+            <div class="row-ctl"><label class="switch"><input type="checkbox" id="kb-indep"><span></span></label></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Переключение раскладки</b><span>тап Alt+Shift (или клик по «ru/us» в панели)</span></div>
+            <div class="row-ctl"><span class="badge">Alt + Shift</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Система -->
+      <section class="page" data-page="system">
+        <div class="card" id="sys-card"></div>
+        <div class="card">
+          <div class="card-head"><h2>Действия</h2><span class="muted">обслуживание сессии</span></div>
+          <div class="btn-row">
+            <button class="btn" data-sys="restart_bar">󰑓 Перезапустить панель</button>
+            <button class="btn" data-sys="reload_config">󰒲 Перечитать конфиг driftwm</button>
+            <button class="btn" data-sys="open_config_dir">󰉋 Папка config.toml</button>
+            <button class="btn" data-sys="lock">󰌾 Заблокировать экран</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <div id="modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <h2 id="modal-title">Пароль Wi-Fi</h2>
+      <p id="modal-text" class="muted"></p>
+      <input type="password" id="modal-input" class="text-input" placeholder="Пароль сети" autocomplete="off">
+      <div class="btn-row right">
+        <button class="btn ghost" id="modal-cancel">Отмена</button>
+        <button class="btn primary" id="modal-ok">Подключиться</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
+EOF_APP_HTML
+
+write_file "$HOME/.local/share/driftwm-settings/style.css" 644 <<'EOF_APP_CSS'
+/* ==========================================================================
+   Настройки driftwm — Liquid Glass
+   Тёмное стекло, акцент из настроек (--accent), карточки-капсулы, плавные переключатели.
+   ========================================================================== */
+
+:root {
+  --accent: #89b4fa;
+  --accent-soft: rgba(137, 180, 250, 0.22);
+  --bg-1: rgba(15, 17, 32, 0.86);
+  --bg-2: rgba(10, 12, 24, 0.80);
+  --card: rgba(255, 255, 255, 0.055);
+  --card-hi: rgba(255, 255, 255, 0.16);
+  --line: rgba(255, 255, 255, 0.11);
+  --line-hi: rgba(255, 255, 255, 0.24);
+  --text: #f2f4ff;
+  --muted: #9aa3c4;
+  --ok: #a6e3a1;
+  --err: #f38ba8;
+  --warn: #f9e2af;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  height: 100%;
+  background: transparent;
+  color: var(--text);
+  font-family: "Inter", "JetBrainsMono Nerd Font", "DejaVu Sans", sans-serif;
+  font-size: 13.5px;
+  font-weight: 500;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+body {
+  background:
+    radial-gradient(1200px 700px at 85% -10%, rgba(137, 180, 250, 0.20), transparent 60%),
+    radial-gradient(900px 600px at -10% 110%, rgba(180, 140, 255, 0.18), transparent 60%),
+    linear-gradient(160deg, var(--bg-1), var(--bg-2));
+}
+
+#app {
+  display: flex;
+  height: 100vh;
+  border-radius: 22px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+/* ---------------- сайдбар ---------------- */
+.sidebar {
+  width: 236px;
+  flex: 0 0 236px;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 12px 12px 12px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.02) 40%, rgba(255, 255, 255, 0.03) 100%);
+  border-right: 1px solid var(--line);
+  -webkit-app-region: drag;
+}
+
+.brand { display: flex; align-items: center; gap: 11px; padding: 4px 8px 16px 8px; }
+.brand-logo {
+  width: 38px; height: 38px; border-radius: 13px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 19px; color: #fff;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.05)), var(--accent-soft);
+  border: 1px solid var(--line-hi);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 6px 18px rgba(0, 0, 0, 0.3);
+  text-shadow: 0 0 12px var(--accent);
+}
+.brand-name { font-size: 15px; font-weight: 800; letter-spacing: 0.2px; }
+.brand-sub { font-size: 11px; color: var(--muted); font-weight: 500; }
+
+.search-wrap {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0 4px 12px 4px; padding: 8px 12px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--line);
+  -webkit-app-region: no-drag;
+}
+.search-wrap .search-ico { color: var(--muted); font-size: 13px; }
+.search-wrap input {
+  flex: 1; background: transparent; border: none; outline: none;
+  color: var(--text); font-family: inherit; font-size: 13px;
+}
+.search-wrap input::placeholder { color: var(--muted); }
+
+#nav { display: flex; flex-direction: column; gap: 3px; overflow-y: auto; flex: 1; padding: 2px 4px; -webkit-app-region: no-drag; }
+.nav-item {
+  display: flex; align-items: center; gap: 11px;
+  width: 100%; text-align: left;
+  padding: 9px 12px; border-radius: 12px;
+  background: transparent; border: 1px solid transparent;
+  color: #cfd6f0; font-family: inherit; font-size: 13px; font-weight: 600;
+  cursor: pointer; transition: background 0.15s, color 0.15s;
+}
+.nav-item .ni { width: 18px; text-align: center; font-family: "JetBrainsMono Nerd Font", monospace; font-size: 14px; }
+.nav-item:hover { background: rgba(255, 255, 255, 0.07); color: #fff; }
+.nav-item.active {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.04)), var(--accent-soft);
+  border-color: var(--line-hi); color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+.nav-item.active .ni { color: var(--accent); }
+.nav-item.hidden { display: none; }
+
+.sidebar-foot {
+  display: flex; align-items: center; gap: 7px;
+  padding: 10px 10px 2px 10px; font-size: 11px; color: var(--muted);
+}
+.sidebar-foot .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+
+/* ---------------- контент ---------------- */
+main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+
+.topbar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 16px 22px 10px 24px;
+  -webkit-app-region: drag;
+}
+.topbar-title h1 { font-size: 20px; font-weight: 800; letter-spacing: 0.2px; }
+.topbar-title .sub { font-size: 12px; color: var(--muted); font-weight: 500; }
+.topbar-actions { display: flex; gap: 8px; -webkit-app-region: no-drag; }
+.icon-btn {
+  width: 32px; height: 32px; border-radius: 999px;
+  display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--line-hi); color: var(--text);
+  font-family: "JetBrainsMono Nerd Font", inherit; font-size: 13px; cursor: pointer;
+}
+.icon-btn:hover { background: rgba(255, 255, 255, 0.22); color: #fff; }
+#btn-close:hover { background: rgba(243, 139, 168, 0.75); border-color: rgba(243, 139, 168, 0.8); }
+
+.content { flex: 1; overflow-y: auto; padding: 6px 22px 26px 24px; scrollbar-width: thin; }
+.content::-webkit-scrollbar { width: 8px; }
+.content::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 8px; }
+
+.page { display: none; flex-direction: column; gap: 14px; }
+.page.active { display: flex; }
+
+.card {
+  background-color: var(--card);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.04) 32%, rgba(255, 255, 255, 0.01) 100%);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 16px 18px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 10px 28px rgba(0, 0, 0, 0.22);
+}
+.card.hidden { display: none; }
+.card-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+.card-head h2 { font-size: 14.5px; font-weight: 800; }
+.muted { color: var(--muted); font-size: 12px; font-weight: 500; }
+.card.notice { display: flex; gap: 10px; align-items: flex-start; font-size: 12.5px; color: #cfd6f0; }
+.card.notice .ni { font-family: "JetBrainsMono Nerd Font", monospace; font-size: 16px; color: var(--accent); margin-top: 1px; }
+code {
+  font-family: "JetBrainsMono Nerd Font", monospace; font-size: 11.5px;
+  background: rgba(0, 0, 0, 0.28); border: 1px solid var(--line);
+  padding: 1px 6px; border-radius: 7px; color: #dfe6ff;
+}
+
+/* строки настроек */
+.row {
+  display: flex; align-items: center; justify-content: space-between; gap: 18px;
+  padding: 10px 2px; border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.card > .row:first-of-type, .card-head + .row { border-top: none; }
+.row.hidden { display: none; }
+.row-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.row-label b { font-size: 13px; font-weight: 600; }
+.row-label span { font-size: 11.5px; color: var(--muted); }
+.row-ctl { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+.val { min-width: 46px; text-align: right; font-family: "JetBrainsMono Nerd Font", monospace; font-size: 11.5px; color: #cfd6f0; }
+
+/* слайдеры */
+input[type="range"] {
+  -webkit-appearance: none; appearance: none;
+  width: 190px; height: 6px; border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent) var(--p, 50%), rgba(255, 255, 255, 0.14) var(--p, 50%));
+  outline: none; cursor: pointer;
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 16px; height: 16px; border-radius: 50%;
+  background: linear-gradient(180deg, #ffffff, #cfd6f0);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45), 0 0 0 4px var(--accent-soft);
+}
+
+/* переключатели */
+.switch { position: relative; display: inline-block; width: 44px; height: 26px; cursor: pointer; }
+.switch input { display: none; }
+.switch span {
+  position: absolute; inset: 0; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12); border: 1px solid var(--line-hi);
+  transition: background 0.18s, border-color 0.18s;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+.switch span::after {
+  content: ""; position: absolute; top: 2px; left: 2px;
+  width: 20px; height: 20px; border-radius: 50%;
+  background: linear-gradient(180deg, #ffffff, #d8def5);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+  transition: transform 0.18s;
+}
+.switch input:checked + span { background: var(--accent); border-color: rgba(255, 255, 255, 0.35); }
+.switch input:checked + span::after { transform: translateX(18px); }
+.switch input:disabled + span { opacity: 0.45; cursor: not-allowed; }
+
+/* кнопки */
+.btn {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 8px 14px; border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.20), rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--line-hi); color: var(--text);
+  font-family: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 6px 16px rgba(0, 0, 0, 0.22);
+  transition: background 0.15s, transform 0.1s;
+}
+.btn:hover { background: linear-gradient(180deg, rgba(255, 255, 255, 0.30), rgba(255, 255, 255, 0.08)); }
+.btn:active { transform: scale(0.98); }
+.btn.ghost { background: rgba(255, 255, 255, 0.05); box-shadow: none; }
+.btn.primary { background: linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.06)), var(--accent); color: #0d1022; border-color: rgba(255, 255, 255, 0.4); }
+.btn.danger { background: rgba(243, 139, 168, 0.22); border-color: rgba(243, 139, 168, 0.5); color: #ffd9e3; }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn.small { padding: 6px 11px; font-size: 11.5px; }
+.btn-row { display: flex; flex-wrap: wrap; gap: 9px; }
+.btn-row.right { justify-content: flex-end; margin-top: 16px; }
+
+.text-input {
+  background: rgba(0, 0, 0, 0.25); border: 1px solid var(--line); border-radius: 11px;
+  padding: 8px 12px; color: var(--text); outline: none;
+  font-family: "JetBrainsMono Nerd Font", "Inter", monospace; font-size: 12.5px;
+  min-width: 150px;
+}
+.text-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+.badge {
+  display: inline-block; padding: 4px 10px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08); border: 1px solid var(--line);
+  font-family: "JetBrainsMono Nerd Font", monospace; font-size: 11.5px; color: #dfe6ff;
+}
+.badge.ok { background: rgba(166, 227, 161, 0.16); border-color: rgba(166, 227, 161, 0.4); color: #c9f2c4; }
+.badge.err { background: rgba(243, 139, 168, 0.16); border-color: rgba(243, 139, 168, 0.4); color: #ffc9d6; }
+.badge.warn { background: rgba(249, 226, 175, 0.14); border-color: rgba(249, 226, 175, 0.35); color: #fbe7b8; }
+
+/* свайпы акцента */
+.swatches { display: flex; gap: 9px; flex-wrap: wrap; padding: 4px 2px 10px 2px; }
+.swatch {
+  width: 30px; height: 30px; border-radius: 50%; cursor: pointer;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 2px 4px rgba(255, 255, 255, 0.4), 0 4px 10px rgba(0, 0, 0, 0.35);
+  transition: transform 0.12s, border-color 0.12s;
+}
+.swatch:hover { transform: scale(1.1); }
+.swatch.active { border-color: #fff; box-shadow: 0 0 0 3px var(--accent-soft), 0 4px 10px rgba(0, 0, 0, 0.35); }
+input[type="color"] {
+  -webkit-appearance: none; appearance: none; width: 34px; height: 30px;
+  border: none; border-radius: 10px; background: transparent; cursor: pointer; padding: 0;
+}
+
+/* галерея обоев */
+.wall-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 10px; padding: 6px 2px 12px 2px; }
+.wall-item {
+  position: relative; border-radius: 14px; overflow: hidden; cursor: pointer;
+  border: 1px solid var(--line); background: rgba(0, 0, 0, 0.25);
+  height: 82px; display: flex; align-items: center; justify-content: center;
+  transition: transform 0.12s, border-color 0.12s;
+}
+.wall-item:hover { transform: translateY(-2px); border-color: var(--line-hi); }
+.wall-item.active { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.wall-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.wall-item .wall-ico { font-family: "JetBrainsMono Nerd Font", monospace; font-size: 26px; color: #dfe6ff; }
+.wall-item .wall-name {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 5px 7px;
+  font-size: 10.5px; background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.72));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.wall-item .wall-tag {
+  position: absolute; top: 6px; right: 6px; font-size: 9.5px; padding: 2px 6px;
+  border-radius: 999px; background: rgba(0, 0, 0, 0.55); border: 1px solid var(--line-hi);
+  font-family: "JetBrainsMono Nerd Font", monospace;
+}
+.wall-item .wall-cur {
+  position: absolute; top: 6px; left: 6px; font-size: 11px; color: var(--accent);
+  text-shadow: 0 0 8px var(--accent);
+}
+
+/* списки сетей / устройств */
+.list { display: flex; flex-direction: column; gap: 7px; margin-top: 8px; }
+.item {
+  display: flex; align-items: center; gap: 12px;
+  padding: 9px 12px; border-radius: 14px;
+  background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.item .ico { width: 22px; text-align: center; font-family: "JetBrainsMono Nerd Font", monospace; font-size: 16px; color: #cfd6f0; }
+.item .ico.on { color: var(--accent); }
+.item .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.item .name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item .meta { font-size: 11px; color: var(--muted); }
+.item.current { border-color: var(--accent-soft); background: linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.02)), var(--accent-soft); }
+.empty { padding: 12px 4px; color: var(--muted); font-size: 12.5px; }
+
+/* выбор разрешения / частоты */
+.display-card .selects { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
+.field { display: flex; flex-direction: column; gap: 5px; min-width: 150px; }
+.field label { font-size: 11.5px; color: var(--muted); }
+select {
+  -webkit-appearance: none; appearance: none;
+  background: rgba(0, 0, 0, 0.28) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6'><path d='M0 0l5 6 5-6z' fill='%23cfd6f0'/></svg>") no-repeat right 11px center;
+  border: 1px solid var(--line); border-radius: 11px; color: var(--text);
+  padding: 8px 30px 8px 12px; font-family: inherit; font-size: 12.5px; font-weight: 600;
+  outline: none; cursor: pointer;
+}
+select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+select option { background: #161a2e; color: #eef1fb; }
+
+.info-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+.info-cell { padding: 10px 12px; border-radius: 13px; background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(255, 255, 255, 0.07); }
+.info-cell .k { font-size: 11px; color: var(--muted); }
+.info-cell .v { font-size: 13px; font-weight: 700; margin-top: 2px; font-family: "JetBrainsMono Nerd Font", "Inter", monospace; word-break: break-word; }
+
+/* тост */
+.toast {
+  position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 20px);
+  padding: 10px 18px; border-radius: 999px;
+  background: rgba(16, 18, 34, 0.94);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--line-hi); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+  font-size: 12.5px; font-weight: 600; opacity: 0; pointer-events: none;
+  transition: opacity 0.2s, transform 0.2s; z-index: 50; max-width: 70%;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.error { border-color: rgba(243, 139, 168, 0.55); color: #ffd9e3; }
+
+/* модалка пароля */
+.modal-backdrop {
+  position: fixed; inset: 0; background: rgba(4, 6, 14, 0.55);
+  display: flex; align-items: center; justify-content: center; z-index: 60;
+}
+.modal-backdrop.hidden { display: none; }
+.modal {
+  width: 360px; max-width: 86%; padding: 20px 22px; border-radius: 22px;
+  background-color: rgba(20, 22, 40, 0.96);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--line-hi); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+}
+.modal h2 { font-size: 16px; font-weight: 800; margin-bottom: 6px; }
+.modal p { margin-bottom: 12px; }
+.modal .text-input { width: 100%; margin-bottom: 4px; }
+EOF_APP_CSS
+
+write_file "$HOME/.local/share/driftwm-settings/app.js" 644 <<'EOF_APP_JS'
+/* Настройки driftwm — интерфейс (Liquid Glass). Общается с app.py через
+   window.webkit.messageHandlers.backend; ответы приходят в __fromBackend. */
+(() => {
+  'use strict';
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  const PAGES = {
+    appearance: ['Внешний вид', 'Обои, акцент, стекло и окна'],
+    display: ['Экран', 'Разрешение, частота обновления и масштаб'],
+    wifi: ['Wi-Fi и сеть', 'Беспроводные сети и проводное подключение'],
+    bluetooth: ['Bluetooth', 'Адаптер и устройства'],
+    audio: ['Звук', 'Громкость и mute'],
+    notifications: ['Уведомления', 'Режим «не беспокоить»'],
+    keyboard: ['Клавиатура', 'Раскладка и переключение'],
+    system: ['Система', 'О системе и обслуживание'],
+  };
+
+  const pending = new Map();
+  let seq = 0;
+  let S = null;
+  let currentPage = 'appearance';
+
+  function call(cmd, payload = {}) {
+    return new Promise((resolve) => {
+      const id = ++seq;
+      pending.set(id, resolve);
+      try {
+        window.webkit.messageHandlers.backend.postMessage(JSON.stringify({ id, cmd, ...payload }));
+      } catch (e) {
+        pending.delete(id);
+        resolve({ ok: false, error: 'нет связи с бэкендом: ' + e });
+      }
+    });
+  }
+  window.__fromBackend = (raw) => {
+    let msg;
+    try { msg = JSON.parse(raw); } catch (e) { return; }
+    const cb = pending.get(msg.id);
+    if (cb) { pending.delete(msg.id); cb(msg); }
+  };
+
+  let toastTimer = null;
+  function toast(text, isErr = false) {
+    const t = $('#toast');
+    t.textContent = text;
+    t.classList.toggle('error', !!isErr);
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+  }
+
+  async function refresh(silent = true) {
+    const r = await call('state');
+    if (r && r.ok) { S = r; render(); }
+    else if (!silent) toast((r && r.error) || 'не удалось получить состояние', true);
+    return r;
+  }
+  async function act(cmd, payload = {}) {
+    const r = await call(cmd, payload);
+    if (r && r.ok === false && r.error) toast(r.error, true);
+    else if (r && r.message) toast(r.message);
+    return r || { ok: false };
+  }
+
+  /* ---------- акцент и CSS-переменные ---------- */
+  function applyAccentVars(hex) {
+    document.documentElement.style.setProperty('--accent', hex);
+    const h = hex.replace('#', '');
+    const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+    document.documentElement.style.setProperty('--accent-soft', `rgba(${r}, ${g}, ${b}, 0.22)`);
+  }
+
+  /* ---------- слайдеры ---------- */
+  function setRange(el, value) {
+    if (!el) return;
+    el.value = value;
+    const min = parseFloat(el.min), max = parseFloat(el.max);
+    const p = max > min ? ((parseFloat(value) - min) / (max - min)) * 100 : 0;
+    el.style.setProperty('--p', p.toFixed(1) + '%');
+  }
+  function bindRange(el, valEl, fmt, cmd, key, isInt) {
+    el.addEventListener('input', () => {
+      setRange(el, el.value);
+      valEl.textContent = fmt(isInt ? parseInt(el.value, 10) : parseFloat(el.value));
+    });
+    el.addEventListener('change', async () => {
+      const v = isInt ? parseInt(el.value, 10) : parseFloat(el.value);
+      await act(cmd, { [key]: v });
+      await refresh();
+    });
+  }
+
+  /* ---------- модалка пароля ---------- */
+  let modalCb = null;
+  function openModal(title, text, cb) {
+    $('#modal-title').textContent = title;
+    $('#modal-text').textContent = text || '';
+    $('#modal-input').value = '';
+    modalCb = cb;
+    $('#modal').classList.remove('hidden');
+    setTimeout(() => $('#modal-input').focus(), 50);
+  }
+  function closeModal() { $('#modal').classList.add('hidden'); modalCb = null; }
+
+  /* ---------- рендер: внешний вид ---------- */
+  function renderAppearance() {
+    const wb = S.waybar, wm = S.wm, wp = S.wallpaper;
+    applyAccentVars(wb.accent);
+    $('#accent-hex').textContent = wb.accent;
+    $('#accent-custom').value = wb.accent;
+
+    const sw = $('#swatches');
+    sw.innerHTML = (S.accentPresets || []).map((c) =>
+      `<div class="swatch${c.toLowerCase() === wb.accent.toLowerCase() ? ' active' : ''}" data-color="${esc(c)}" style="background:${esc(c)}" title="${esc(c)}"></div>`).join('');
+
+    // обои
+    const cur = wp.file ? wp.file.split('/').pop() : '—';
+    $('#wall-current').textContent = `${wp.type === 'video' ? 'живое видео' : 'картинка'} · ${cur}`;
+    const grid = $('#wall-grid');
+    grid.innerHTML = (wp.files || []).map((f) => {
+      const isCur = f.path === wp.file;
+      const url = 'file://' + f.path.split('/').map(encodeURIComponent).join('/');
+      const inner = f.video
+        ? `<div class="wall-ico">󰕧</div><div class="wall-tag">видео</div>`
+        : `<img src="${url}" alt="" onerror="this.style.display='none';this.parentElement.insertAdjacentHTML('afterbegin','<div class=\\'wall-ico\\'>󰋩</div>')">`;
+      return `<div class="wall-item${isCur ? ' active' : ''}" data-file="${esc(f.path)}" title="${esc(f.name)}">
+        ${inner}${isCur ? '<div class="wall-cur">●</div>' : ''}<div class="wall-name">${esc(f.name)}</div></div>`;
+    }).join('') || '<div class="empty">Папка обоев пуста</div>';
+
+    // окна
+    setRange($('#wm-corner'), wm.corner_radius); $('#v-wm-corner').textContent = wm.corner_radius + ' px';
+    setRange($('#wm-op-f'), wm.opacity_focused); $('#v-wm-op-f').textContent = Math.round(wm.opacity_focused * 100) + '%';
+    setRange($('#wm-op'), wm.opacity); $('#v-wm-op').textContent = Math.round(wm.opacity * 100) + '%';
+    setRange($('#wm-blur-r'), wm.blur_radius); $('#v-wm-blur-r').textContent = wm.blur_radius;
+    setRange($('#wm-anim'), wm.animation_speed); $('#v-wm-anim').textContent = Number(wm.animation_speed).toFixed(2);
+    $('#wm-blur').checked = !!wm.blur;
+    $('#wm-follow').checked = !!wm.focus_follows_mouse;
+    $('#wm-snap').checked = !!wm.snap;
+
+    // панель
+    setRange($('#wb-alpha'), wb.glass_alpha); $('#v-wb-alpha').textContent = Math.round(wb.glass_alpha * 100) + '%';
+    setRange($('#wb-radius'), wb.bar_radius); $('#v-wb-radius').textContent = wb.bar_radius >= 999 ? 'пилюля' : wb.bar_radius + ' px';
+    setRange($('#wb-height'), wb.bar_height); $('#v-wb-height').textContent = wb.bar_height + ' px';
+  }
+
+  /* ---------- рендер: экран ---------- */
+  let displaySel = {}; // name -> {res, hz}
+  function scalePct(v) { return Math.round(v * 100) + '%'; }
+
+  function buildDisplayCard(d) {
+    const modes = d.modes || [];
+    const resList = [...new Set(modes.map((m) => m.res))];
+    let curRes = '', curHz = null;
+    const mm = /^(\d+x\d+)(?:@(\d+))?$/.exec(d.mode || '');
+    if (mm) { curRes = mm[1]; if (mm[2]) curHz = parseInt(mm[2], 10); }
+    if (!curRes && d.size && d.size.length === 2) curRes = `${d.size[0]}x${d.size[1]}`;
+    if (curRes && !resList.includes(curRes)) resList.unshift(curRes);
+    const hzOf = (res) => [...new Set(modes.filter((m) => m.res === res).map((m) => m.hz))].sort((a, b) => b - a);
+    let hzList = hzOf(curRes);
+    if (curHz && !hzList.includes(curHz)) hzList.unshift(curHz);
+    if (!hzList.length) hzList = [60];
+    if (!displaySel[d.name] || displaySel[d.name].res !== curRes) {
+      displaySel[d.name] = { res: curRes, hz: curHz && hzList.includes(curHz) ? curHz : hzList[0] };
+    }
+    const sel = displaySel[d.name];
+    if (!hzList.includes(sel.hz)) sel.hz = hzList[0];
+    const scales = [1, 1.25, 1.5, 1.75, 2];
+    if (!scales.includes(Number(d.scale))) scales.push(Number(d.scale));
+    scales.sort((a, b) => a - b);
+    const now = (d.size && d.size.length === 2) ? `${d.size[0]}×${d.size[1]} px` : '—';
+    const active = d.active ? ' · активный' : '';
+    return `<div class="card display-card" data-name="${esc(d.name)}">
+      <div class="card-head"><h2>󰍹 ${esc(d.name)}</h2><span class="muted">сейчас: ${now} · масштаб ${scalePct(d.scale)} · режим ${esc(d.mode)}${active}</span></div>
+      <div class="selects">
+        <div class="field"><label>Разрешение</label>
+          <select class="d-res">${resList.map((r) => `<option value="${esc(r)}"${r === sel.res ? ' selected' : ''}>${esc(r.replace('x', ' × '))}</option>`).join('')}</select></div>
+        <div class="field"><label>Частота обновления</label>
+          <select class="d-hz">${hzList.map((h) => `<option value="${h}"${h === sel.hz ? ' selected' : ''}>${h} Гц</option>`).join('')}</select></div>
+        <div class="field"><label>Масштаб</label>
+          <select class="d-scale">${scales.map((s) => `<option value="${s}"${Number(s) === Number(d.scale) ? ' selected' : ''}>${scalePct(s)}${s === 1 ? ' (обычный)' : ''}</option>`).join('')}</select></div>
+        <div class="field"><label>&nbsp;</label><button class="btn primary d-apply">Применить</button></div>
+      </div>
+      <div class="muted" style="margin-top:10px">Доступно режимов: ${modes.length} (из EDID монитора). Смена применяется сразу, окна остаются на холсте.</div>
+    </div>`;
+  }
+  function renderDisplay() {
+    const wrap = $('#display-cards');
+    if (!S.displays || !S.displays.length) {
+      wrap.innerHTML = '<div class="card"><div class="empty">Мониторы не найдены — driftwm не запущен?</div></div>';
+      return;
+    }
+    wrap.innerHTML = S.displays.map(buildDisplayCard).join('');
+  }
+
+  /* ---------- рендер: Wi-Fi ---------- */
+  function sigIcon(s) { return s >= 80 ? '󰤨' : s >= 60 ? '󰤥' : s >= 40 ? '󰤢' : s >= 20 ? '󰤟' : '󰤯'; }
+  function renderWifi() {
+    const w = S.wifi || {};
+    const c = $('#wifi-card');
+    if (!w.available) {
+      c.innerHTML = `<div class="card-head"><h2>Wi-Fi и сеть</h2></div><div class="empty">nmcli не установлен (пакет networkmanager)</div>`;
+      return;
+    }
+    let html = `<div class="card-head"><h2>Wi-Fi и сеть</h2><span class="muted">NetworkManager · nmcli</span></div>`;
+    if (!w.running) {
+      html += `<div class="empty">NetworkManager не запущен.</div>
+        <div class="btn-row" style="margin-top:8px"><button class="btn" data-wifi-action="start">󰑓 Запустить NetworkManager</button></div>`;
+      c.innerHTML = html; return;
+    }
+    const eth = (w.ethernet || []);
+    if (eth.length) {
+      html += `<div class="row"><div class="row-label"><b>Проводная сеть</b><span>${eth.map(esc).join(', ')}</span></div><div class="row-ctl"><span class="badge ok">● подключено</span></div></div>`;
+    }
+    if (!w.device) {
+      html += `<div class="row"><div class="row-label"><b>Wi-Fi</b><span>Wi-Fi адаптер не найден — в ВМ QEMU эмулируется только проводная сеть eth0.<br>На реальном железе здесь появится список сетей; меню Wi-Fi также доступно кликом по сети в панели.</span></div>
+        <div class="row-ctl"><span class="badge warn">нет адаптера</span></div></div>`;
+      c.innerHTML = html; return;
+    }
+    html += `<div class="row"><div class="row-label"><b>Wi-Fi</b><span>${w.radio ? (w.connected ? 'подключено: ' + esc(w.connected) : 'включён, нет подключения') : 'выключен'}</span></div>
+      <div class="row-ctl"><label class="switch"><input type="checkbox" id="wifi-radio" ${w.radio ? 'checked' : ''}><span></span></label></div></div>`;
+    html += `<div class="btn-row" style="margin:6px 0 4px 0"><button class="btn small" data-wifi-action="rescan">󰑓 Сканировать сети</button></div>`;
+    if (!w.radio) {
+      html += `<div class="empty">Wi-Fi выключен — включите переключателем выше.</div>`;
+    } else if (!w.networks.length) {
+      html += `<div class="empty">Сетей не найдено. Нажмите «Сканировать сети».</div>`;
+    } else {
+      html += '<div class="list">' + w.networks.map((n) => `
+        <div class="item${n.active ? ' current' : ''}">
+          <div class="ico${n.active ? ' on' : ''}">${sigIcon(n.signal)}</div>
+          <div class="main"><div class="name">${esc(n.ssid)}</div>
+            <div class="meta">${n.security && n.security !== '--' ? 'защита: ' + esc(n.security) : 'открытая'} · сигнал ${n.signal}%</div></div>
+          ${n.active
+            ? `<span class="badge ok">подключено</span><button class="btn small" data-wifi-action="disconnect">Отключить</button>`
+            : `<button class="btn small primary" data-wifi-action="connect" data-ssid="${esc(n.ssid)}">Подключить</button>`}
+        </div>`).join('') + '</div>';
+    }
+    c.innerHTML = html;
+  }
+
+  /* ---------- рендер: Bluetooth ---------- */
+  function renderBt() {
+    const b = S.bt || {};
+    const c = $('#bt-card');
+    let html = `<div class="card-head"><h2>Bluetooth</h2><span class="muted">bluez · bluetoothctl</span></div>`;
+    if (!b.available) {
+      c.innerHTML = html + `<div class="empty">bluetoothctl не установлен (bluez-utils)</div>`; return;
+    }
+    if (!b.service) {
+      c.innerHTML = html + `<div class="row"><div class="row-label"><b>Служба Bluetooth</b><span>bluetooth.service не запущена — в ВМ нет Bluetooth-адаптера (QEMU его не эмулирует), systemd пропускает службу по условию <code>ConditionPathIsDirectory=/sys/class/bluetooth</code>.</span></div>
+        <div class="row-ctl"><span class="badge warn">выключено</span><button class="btn small" data-bt-action="start_service">Запустить службу</button></div></div>`; return;
+    }
+    if (!b.ready) {
+      c.innerHTML = html + `<div class="empty">Bluetooth-адаптер не найден (в ВМ его нет; нужен USB/PCI адаптер).</div>`; return;
+    }
+    html += `<div class="row"><div class="row-label"><b>Адаптер</b><span>${b.powered ? 'включён' : 'выключен'}</span></div>
+      <div class="row-ctl"><span class="badge ${b.powered ? 'ok' : ''}">${b.powered ? '● включён' : 'выключен'}</span>
+      <label class="switch"><input type="checkbox" id="bt-power" ${b.powered ? 'checked' : ''}><span></span></label></div></div>`;
+    if (b.powered) {
+      html += `<div class="btn-row" style="margin:6px 0 4px 0"><button class="btn small" data-bt-action="scan">󰑓 Поиск устройств (8 с)</button></div>`;
+      if (!b.devices.length) html += `<div class="empty">Устройств нет — нажмите «Поиск».</div>`;
+      else html += '<div class="list">' + b.devices.map((d) => `
+        <div class="item${d.state === 'connected' ? ' current' : ''}">
+          <div class="ico${d.state === 'connected' ? ' on' : ''}">${d.state === 'connected' ? '󰂱' : d.state === 'new' ? '󰂰' : '󰂯'}</div>
+          <div class="main"><div class="name">${esc(d.name)}</div><div class="meta">${esc(d.mac)} · ${d.state === 'connected' ? 'подключено' : d.state === 'new' ? 'найдено' : 'сопряжено'}</div></div>
+          ${d.state === 'connected'
+            ? `<button class="btn small" data-bt-action="disconnect" data-mac="${esc(d.mac)}">Отключить</button>`
+            : `<button class="btn small primary" data-bt-action="connect" data-mac="${esc(d.mac)}">Подключить</button>`}
+        </div>`).join('') + '</div>';
+    }
+    c.innerHTML = html;
+  }
+
+  /* ---------- рендер: звук ---------- */
+  function renderAudio() {
+    const a = S.audio || {};
+    const c = $('#audio-card');
+    let html = `<div class="card-head"><h2>Звук</h2><span class="muted">PipeWire · wpctl</span></div>`;
+    if (!a.available) {
+      c.innerHTML = html + `<div class="empty">Аудиовыход не найден. В ВМ нет звуковой карты — добавьте её при запуске:
+        <code>VM_AUDIO=1 ./start-arch.sh --gui</code> (виртуальное устройство <code>virtio-sound-pci</code>).</div>`;
+      return;
+    }
+    html += `<div class="row"><div class="row-label"><b>Громкость</b><span>основной выход</span></div>
+      <div class="row-ctl"><input type="range" id="audio-vol" min="0" max="1.5" step="0.01"><span class="val" id="v-audio-vol"></span></div></div>
+      <div class="row"><div class="row-label"><b>Без звука</b><span>mute</span></div>
+      <div class="row-ctl"><label class="switch"><input type="checkbox" id="audio-mute" ${a.muted ? 'checked' : ''}><span></span></label></div></div>`;
+    c.innerHTML = html;
+    const el = $('#audio-vol');
+    setRange(el, a.volume);
+    $('#v-audio-vol').textContent = Math.round(a.volume * 100) + '%';
+    el.addEventListener('input', () => { setRange(el, el.value); $('#v-audio-vol').textContent = Math.round(el.value * 100) + '%'; });
+    el.addEventListener('change', async () => { await act('audio', { volume: parseFloat(el.value) }); await refresh(); });
+    $('#audio-mute').addEventListener('change', async (e) => { await act('audio', { mute: e.target.checked }); await refresh(); });
+  }
+
+  /* ---------- рендер: уведомления ---------- */
+  function renderNotif() {
+    const n = S.notifications || {};
+    $('#notif-card').innerHTML = `<div class="card-head"><h2>Уведомления</h2><span class="muted">SwayNotificationCenter · swaync</span></div>
+      <div class="row"><div class="row-label"><b>Не беспокоить</b><span>скрыть всплывающие уведомления</span></div>
+      <div class="row-ctl"><span class="badge ${n.dnd ? 'warn' : 'ok'}">${n.dnd ? 'DND включён' : 'уведомления включены'}</span>
+      <label class="switch"><input type="checkbox" id="notif-dnd" ${n.dnd ? 'checked' : ''}><span></span></label></div></div>
+      <div class="row"><div class="row-label"><b>В очереди</b><span>уведомлений в центре</span></div><div class="row-ctl"><span class="badge">${n.count || 0}</span></div></div>
+      <div class="btn-row" style="margin-top:8px">
+        <button class="btn small" data-notif-action="clear">󰃢 Очистить все</button>
+        <button class="btn small" data-notif-action="center">󰂚 Открыть центр уведомлений</button>
+        <button class="btn small ghost" data-test-notify>󰂚 Тестовое уведомление</button>
+      </div>`;
+    $('#notif-dnd').addEventListener('change', async (e) => {
+      await act('notifications', { action: e.target.checked ? 'dnd_on' : 'dnd_off' });
+      await refresh();
+    });
+  }
+
+  /* ---------- рендер: клавиатура ---------- */
+  function renderKeyboard() {
+    if (document.activeElement !== $('#kb-layout')) $('#kb-layout').value = S.wm.layout || 'us';
+    $('#kb-indep').checked = !!S.wm.layout_independent;
+  }
+
+  /* ---------- рендер: система ---------- */
+  function renderSystem() {
+    const sy = S.system || {}, v = sy.versions || {};
+    $('#sys-card').innerHTML = `<div class="card-head"><h2>О системе</h2><span class="muted">рабочее окружение driftwm</span></div>
+      <div class="info-grid">
+        <div class="info-cell"><div class="k">Узел</div><div class="v">${esc(sy.hostname)}</div></div>
+        <div class="info-cell"><div class="k">Ядро</div><div class="v">${esc(sy.kernel)}</div></div>
+        <div class="info-cell"><div class="k">Работает</div><div class="v">${esc(sy.uptime)}</div></div>
+        <div class="info-cell"><div class="k">driftwm</div><div class="v">${esc(v.driftwm)}</div></div>
+        <div class="info-cell"><div class="k">Waybar</div><div class="v">${esc(v.waybar)}</div></div>
+        <div class="info-cell"><div class="k">kitty</div><div class="v">${esc(v.kitty)}</div></div>
+        <div class="info-cell"><div class="k">fuzzel</div><div class="v">${esc(v.fuzzel)}</div></div>
+        <div class="info-cell"><div class="k">mpvpaper</div><div class="v">${esc(v.mpvpaper)}</div></div>
+      </div>`;
+  }
+
+  function render() {
+    if (!S) return;
+    applyAccentVars(S.waybar.accent);
+    $('#ver-driftwm').textContent = (S.system && S.system.versions && S.system.versions.driftwm) || '';
+    if (currentPage === 'appearance') renderAppearance();
+    else if (currentPage === 'display') { renderAppearance(); renderDisplay(); }
+    else if (currentPage === 'wifi') renderWifi();
+    else if (currentPage === 'bluetooth') renderBt();
+    else if (currentPage === 'audio') renderAudio();
+    else if (currentPage === 'notifications') renderNotif();
+    else if (currentPage === 'keyboard') renderKeyboard();
+    else if (currentPage === 'system') renderSystem();
+    applySearch();
+  }
+
+  /* ---------- навигация ---------- */
+  function showPage(page) {
+    currentPage = page;
+    $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.page === page));
+    $$('.page').forEach((p) => p.classList.toggle('active', p.dataset.page === page));
+    const [t, sub] = PAGES[page] || ['', ''];
+    $('#page-title').textContent = t;
+    $('#page-sub').textContent = sub;
+    render();
+  }
+
+  function applySearch() {
+    const q = ($('#search').value || '').trim().toLowerCase();
+    $$('.nav-item').forEach((b) => {
+      const pg = b.dataset.page;
+      const txt = (b.textContent + ' ' + (PAGES[pg] || []).join(' ')).toLowerCase();
+      b.classList.toggle('hidden', !!q && !txt.includes(q));
+    });
+    if (!q) {
+      $$('.page').forEach((p) => p.classList.toggle('active', p.dataset.page === currentPage));
+      $$('.row').forEach((r) => r.classList.remove('hidden'));
+      $$('.card').forEach((c) => c.classList.remove('hidden'));
+      return;
+    }
+    let firstPage = null;
+    $$('.page').forEach((page) => {
+      const pg = page.dataset.page;
+      const titleMatch = (PAGES[pg] || []).join(' ').toLowerCase().includes(q);
+      let pageHas = false;
+      $$('.card', page).forEach((card) => {
+        const rows = $$('.row', card);
+        let vis = 0;
+        rows.forEach((r) => { const m = titleMatch || r.textContent.toLowerCase().includes(q); r.classList.toggle('hidden', !m); if (m) vis++; });
+        const headEl = card.querySelector('.card-head');
+        const cardMatch = titleMatch || (headEl && headEl.textContent.toLowerCase().includes(q)) || vis > 0;
+        card.classList.toggle('hidden', !cardMatch);
+        if (cardMatch) pageHas = true;
+      });
+      page.classList.toggle('active', pageHas);
+      if (pageHas && !firstPage) firstPage = pg;
+    });
+    if (!firstPage) { $$('.page').forEach((p) => p.classList.toggle('active', p.dataset.page === currentPage)); }
+  }
+
+  /* ---------- обработчики ---------- */
+  function init() {
+    $$('.nav-item').forEach((b) => b.addEventListener('click', () => { $('#search').value = ''; showPage(b.dataset.page); }));
+    $('#search').addEventListener('input', applySearch);
+    $('#btn-refresh').addEventListener('click', async () => { await refresh(false); toast('Состояние обновлено'); });
+    $('#btn-close').addEventListener('click', () => { call('quit'); });
+
+    // акцент
+    $('#swatches').addEventListener('click', async (e) => {
+      const sw = e.target.closest('.swatch');
+      if (!sw) return;
+      await act('set_waybar', { accent: sw.dataset.color });
+      await refresh();
+    });
+    $('#accent-custom').addEventListener('input', (e) => { $('#accent-hex').textContent = e.target.value; applyAccentVars(e.target.value); });
+    $('#accent-custom').addEventListener('change', async (e) => { await act('set_waybar', { accent: e.target.value }); await refresh(); });
+
+    // обои
+    $('#wall-pick-image').addEventListener('click', async () => { await act('wallpaper_pick'); await refresh(); });
+    $('#wall-pick-video').addEventListener('click', async () => { await act('wallpaper_pick'); await refresh(); });
+    $('#wall-opendir').addEventListener('click', () => call('wallpaper_opendir'));
+    $('#wall-grid').addEventListener('click', async (e) => {
+      const it = e.target.closest('.wall-item');
+      if (!it) return;
+      await act('wallpaper_set', { file: it.dataset.file });
+      await refresh();
+    });
+
+    // окна / эффекты
+    bindRange($('#wm-corner'), $('#v-wm-corner'), (v) => v + ' px', 'set_wm', 'corner_radius', true);
+    bindRange($('#wm-op-f'), $('#v-wm-op-f'), (v) => Math.round(v * 100) + '%', 'set_wm', 'opacity_focused', false);
+    bindRange($('#wm-op'), $('#v-wm-op'), (v) => Math.round(v * 100) + '%', 'set_wm', 'opacity', false);
+    bindRange($('#wm-blur-r'), $('#v-wm-blur-r'), (v) => String(v), 'set_wm', 'blur_radius', true);
+    bindRange($('#wm-anim'), $('#v-wm-anim'), (v) => v.toFixed(2), 'set_wm', 'animation_speed', false);
+    $('#wm-blur').addEventListener('change', async (e) => { await act('set_wm', { blur: e.target.checked }); await refresh(); });
+    $('#wm-follow').addEventListener('change', async (e) => { await act('set_wm', { focus_follows_mouse: e.target.checked }); await refresh(); });
+    $('#wm-snap').addEventListener('change', async (e) => { await act('set_wm', { snap: e.target.checked }); await refresh(); });
+
+    // панель
+    bindRange($('#wb-alpha'), $('#v-wb-alpha'), (v) => Math.round(v * 100) + '%', 'set_waybar', 'glass_alpha', false);
+    bindRange($('#wb-radius'), $('#v-wb-radius'), (v) => v >= 999 ? 'пилюля' : v + ' px', 'set_waybar', 'bar_radius', true);
+    bindRange($('#wb-height'), $('#v-wb-height'), (v) => v + ' px', 'set_waybar', 'bar_height', true);
+
+    // экран
+    $('#display-cards').addEventListener('change', (e) => {
+      const card = e.target.closest('.display-card');
+      if (!card) return;
+      const name = card.dataset.name;
+      const d = S.displays.find((x) => x.name === name);
+      if (!d) return;
+      if (e.target.classList.contains('d-res')) {
+        const res = e.target.value;
+        displaySel[name] = { res, hz: null };
+        const card2 = buildDisplayCard(d);
+        card.outerHTML = card2;
+      } else if (e.target.classList.contains('d-hz')) {
+        const sel = displaySel[name] || {};
+        sel.hz = parseInt(e.target.value, 10);
+        displaySel[name] = sel;
+      }
+    });
+    $('#display-cards').addEventListener('click', async (e) => {
+      const btn = e.target.closest('.d-apply');
+      if (!btn) return;
+      const card = btn.closest('.display-card');
+      const name = card.dataset.name;
+      const res = $('.d-res', card).value;
+      const hz = parseInt($('.d-hz', card).value, 10);
+      const scale = parseFloat($('.d-scale', card).value);
+      btn.disabled = true;
+      const r = await act('display_set', { name, mode: `${res}@${hz}`, scale });
+      btn.disabled = false;
+      if (r && r.ok) { toast(`Режим ${res}@${hz} Гц, масштаб ${scalePct(scale)} — применено`); await refresh(); }
+    });
+
+    // Wi-Fi
+    $('#wifi-card').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-wifi-action]');
+      if (!b) return;
+      const a = b.dataset.wifiAction;
+      if (a === 'connect') {
+        const ssid = b.dataset.ssid;
+        b.disabled = true;
+        const r = await act('wifi', { action: 'connect', ssid });
+        b.disabled = false;
+        if (r && r.ok) { toast('Подключено'); await refresh(); }
+        else if (r && r.need_password) {
+          openModal(`Пароль сети «${ssid}»`, r.error || 'Введите пароль Wi-Fi (WPA/WEP)', async (pw) => {
+            const r2 = await act('wifi', { action: 'connect', ssid, password: pw });
+            if (r2 && r2.ok) { toast('Подключено'); await refresh(); }
+          });
+        }
+      } else {
+        b.disabled = true;
+        await act('wifi', { action: a });
+        b.disabled = false;
+        await refresh();
+      }
+    });
+    $('#wifi-card').addEventListener('change', async (e) => {
+      if (e.target.id === 'wifi-radio') { await act('wifi', { action: e.target.checked ? 'on' : 'off' }); await refresh(); }
+    });
+
+    // Bluetooth
+    $('#bt-card').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-bt-action]');
+      if (!b) return;
+      b.disabled = true;
+      const r = await act('bt', { action: b.dataset.btAction, mac: b.dataset.mac });
+      b.disabled = false;
+      if (b.dataset.btAction === 'scan') toast('Поиск устройств (8 с)…');
+      await refresh();
+    });
+    $('#bt-card').addEventListener('change', async (e) => {
+      if (e.target.id === 'bt-power') { await act('bt', { action: e.target.checked ? 'on' : 'off' }); await refresh(); }
+    });
+
+    // уведомления
+    $('#notif-card').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-notif-action]');
+      if (b) { await act('notifications', { action: b.dataset.notifAction }); await refresh(); return; }
+      if (e.target.closest('[data-test-notify]')) {
+        await call('test_notify');
+      }
+    });
+
+    // клавиатура
+    $('#kb-apply').addEventListener('click', async () => {
+      await act('set_wm', { layout: $('#kb-layout').value.trim() || 'us', layout_independent: $('#kb-indep').checked });
+      await refresh();
+      toast('Раскладка сохранена');
+    });
+    $('#kb-indep').addEventListener('change', async (e) => { await act('set_wm', { layout_independent: e.target.checked }); });
+
+    // система
+    $('#sys-card').addEventListener('click', () => {});
+    document.querySelector('[data-page="system"]');
+    $$('[data-sys]').forEach((b) => b.addEventListener('click', async () => {
+      b.disabled = true;
+      const r = await act('system', { action: b.dataset.sys });
+      b.disabled = false;
+      if (r && r.ok && b.dataset.sys === 'restart_bar') toast('Панель перезапущена');
+    }));
+
+    // модалка
+    $('#modal-cancel').addEventListener('click', closeModal);
+    $('#modal-ok').addEventListener('click', () => {
+      const pw = $('#modal-input').value;
+      const cb = modalCb; closeModal();
+      if (cb) cb(pw);
+    });
+    $('#modal-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#modal-ok').click(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#modal').classList.contains('hidden')) closeModal(); });
+  }
+
+  window.addEventListener('DOMContentLoaded', () => {
+    init();
+    const h = (location.hash || '').slice(1);
+    showPage(PAGES[h] ? h : 'appearance');
+    refresh(false);
+  });
+})();
+EOF_APP_JS
+
+sed -i "s|@HOME@|${HOME}|g" "$DEST/driftwm/config.toml" && ok "@HOME@ → $HOME в config.toml"
+
+write_file "$APPS/driftwm-settings.desktop" 644 <<EOF_DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Настройки driftwm
+Name[en]=driftwm Settings
+Comment=Настройки системы: обои, экран (разрешение/Гц), Wi-Fi, Bluetooth, звук, уведомления
+Exec=$HOME/.local/bin/driftwm-settings-app
+Icon=preferences-system
+Terminal=false
+Categories=Settings;DesktopSettings;System;
+Keywords=settings;wallpaper;обои;wifi;bluetooth;bluetooth;driftwm;
+OnlyShowIn=driftwm;
+EOF_DESKTOP
+
+write_file "$PICTURES/drift-macos.svg" 644 <<'EOF_WALLPAPER'
+<svg xmlns="http://www.w3.org/2000/svg" width="2560" height="1600" viewBox="0 0 2560 1600">
+  <!-- «Drift Aurora» — минималистичные обои в духе macOS: глубокий сине-фиолетовый
+       градиент, мягкие световые пятна и тонкая световая полоса.
+       Рендер в PNG: rsvg-convert -w 2560 -h 1600 drift-macos.svg -o drift-macos.png -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.65" y2="1">
+      <stop offset="0" stop-color="#070b1d"/>
+      <stop offset="0.42" stop-color="#141a3a"/>
+      <stop offset="0.78" stop-color="#241c42"/>
+      <stop offset="1" stop-color="#0d1a2e"/>
+    </linearGradient>
+    <radialGradient id="glowBlue" cx="0.42" cy="0.55" r="0.55">
+      <stop offset="0" stop-color="#5b8cff" stop-opacity="0.88"/>
+      <stop offset="0.5" stop-color="#4f6fe0" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#4f6fe0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowViolet" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#a06cff" stop-opacity="0.62"/>
+      <stop offset="0.55" stop-color="#a06cff" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#a06cff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowPink" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ff7ab6" stop-opacity="0.46"/>
+      <stop offset="0.6" stop-color="#ff7ab6" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#ff7ab6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowTeal" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#2dd4bf" stop-opacity="0.42"/>
+      <stop offset="0.6" stop-color="#2dd4bf" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#2dd4bf" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="band" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8fb3ff" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#a8c6ff" stop-opacity="0.24"/>
+      <stop offset="1" stop-color="#8fb3ff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="vignette" cx="0.5" cy="0.46" r="0.78">
+      <stop offset="0" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="0.72" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.52"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="2560" height="1600" fill="url(#bg)"/>
+
+  <!-- Световые пятна -->
+  <circle cx="720" cy="960" r="980" fill="url(#glowBlue)"/>
+  <circle cx="2150" cy="430" r="820" fill="url(#glowViolet)"/>
+  <circle cx="1130" cy="1430" r="740" fill="url(#glowPink)"/>
+  <circle cx="2340" cy="1340" r="560" fill="url(#glowTeal)"/>
+
+  <!-- Тонкая световая полоса -->
+  <ellipse cx="1280" cy="680" rx="1500" ry="150" fill="url(#band)" opacity="0.55" transform="rotate(-13 1280 680)"/>
+  <ellipse cx="1280" cy="620" rx="1250" ry="48" fill="url(#band)" opacity="0.35" transform="rotate(-13 1280 620)"/>
+
+  <!-- Виньетка -->
+  <rect width="2560" height="1600" fill="url(#vignette)"/>
+</svg>
+EOF_WALLPAPER
+
+# -----------------------------------------------------------------------------
+#  3. Обои: SVG -> PNG 2560×1600 (стартовые; далее меняются из меню «Обои»)
+# -----------------------------------------------------------------------------
+log "Готовлю обои в $PICTURES …"
+if command -v rsvg-convert >/dev/null 2>&1; then
+  rsvg-convert -w 2560 -h 1600 "$PICTURES/drift-macos.svg" -o "$PICTURES/drift-macos.png"
+  ok "$PICTURES/drift-macos.png"
+else
+  warn "rsvg-convert не найден (пакет librsvg) — PNG не создан, будет чёрный фон."
+fi
+
+# -----------------------------------------------------------------------------
+#  4. Проверка конфигурации driftwm
+# -----------------------------------------------------------------------------
+if command -v driftwm >/dev/null 2>&1; then
+  log "Проверяю конфиг: driftwm --check-config"
+  if driftwm --check-config; then
+    ok "Конфигурация driftwm корректна."
+  else
+    warn "driftwm --check-config нашёл замечания — смотрите вывод выше."
+  fi
+fi
+
+# -----------------------------------------------------------------------------
+#  5. Сервисы и локаль: Bluetooth, NetworkManager (Wi-Fi-меню), русские даты
+# -----------------------------------------------------------------------------
+if [ "$WITH_SERVICES" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
+  log "Включаю сервисы и русскую локаль…"
+  $SUDO systemctl enable --now bluetooth 2>/dev/null || warn "bluetooth: не удалось включить (это нормально, если в системе нет адаптера)"
+  # Wi-Fi-меню работает через nmcli (NetworkManager). Если система на systemd-networkd,
+  # по умолчанию НЕ трогаем её (чтобы не сломать сеть/KDE) — только подсказываем.
+  # Переключить принудительно: bash setup_drift.sh --network-manager
+  if ! systemctl is-active --quiet NetworkManager 2>/dev/null; then
+    if systemctl is-active --quiet systemd-networkd 2>/dev/null || systemctl is-enabled --quiet systemd-networkd 2>/dev/null; then
+      if [ "$SWITCH_NETWORK" -eq 1 ]; then
+        $SUDO systemctl disable --now systemd-networkd.socket systemd-networkd.service systemd-networkd-wait-online.service 2>/dev/null || true
+        $SUDO systemctl enable --now NetworkManager 2>/dev/null || warn "NetworkManager: не удалось запустить"
+        sleep 2
+      else
+        warn "Сеть ведёт systemd-networkd — не переключаю. Для Wi-Fi-меню включите NetworkManager (флаг --network-manager)."
+      fi
+    else
+      $SUDO systemctl enable --now NetworkManager 2>/dev/null || warn "NetworkManager: не удалось запустить"
+      sleep 2
+    fi
+  fi
+  if [ -f /etc/locale.gen ] && ! locale -a 2>/dev/null | grep -qi '^ru_RU'; then
+    grep -q '^ru_RU.UTF-8' /etc/locale.gen || echo 'ru_RU.UTF-8 UTF-8' | $SUDO tee -a /etc/locale.gen >/dev/null
+    $SUDO locale-gen >/dev/null 2>&1 || warn "locale-gen: не удалось сгенерировать ru_RU.UTF-8"
+  fi
+fi
+
+# -----------------------------------------------------------------------------
+#  6. Что дальше
+# -----------------------------------------------------------------------------
+cat <<'NOTE'
+
+Готово! Дальше — из текстовой консоли (TTY) этой машины, НЕ из SSH:
+
+  export TERMINAL=kitty LAUNCHER=fuzzel
+  driftwm-session            # рекомендованный запуск (systemd --user + D-Bus)
+  # или классически:
+  dbus-run-session -- driftwm
+
+Если запускаете с TTY, где нет XDG_RUNTIME_DIR:
+  export XDG_RUNTIME_DIR=/run/user/$(id -u)
+
+Liquid Glass панель (Waybar):
+  ✦                      — Spotlight (fuzzel)
+  слот окна (1-й)        — активное окно: app + заголовок; ЛКМ — фокус, ПКМ — закрыть, СКМ — stand-in
+  слоты 2–4              — остальные открытые окна (ЛКМ — перейти, ПКМ — закрыть)
+  CPU/RAM/°C (диск)      — статистика; ЛКМ — настройки
+  центр (◎ x,y · N% ⌂ 1 2 3 4) — холст driftwm: обзор/100%/центр/зум/закладки
+  часы, 󰄀 скриншот, 󰋩 обои, 󰂚 DND, погода, ♫ медиа, сеть, BT, трей, us, ⚙ настройки
+  сеть (ЛКМ)             — меню Wi-Fi: скан, подключение, пароль, nmtui
+  Bluetooth (ЛКМ)        — меню: вкл/выкл, поиск 8 с, подключение/отключение
+  󰋩 обои / ⚙ настройки    — «Обои»: выбрать картинку (PNG/JPG/WEBP) или живое видео (MP4/WEBM/MKV),
+                            файл копируется в ~/Pictures/wallpapers и применяется сразу
+                            (картинки — swaybg, видео — mpvpaper; выбор хранится в
+                             ~/.config/driftwm-shell/wallpaper.conf)
+
+Горячая шпаргалка:
+  Super+Space / Super+D  — Spotlight (fuzzel)
+  Super+Return           — kitty
+  Super+W                — Overview (zoom-to-fit)
+  Super+1…4              — закладки-«столы», Super+Shift+1…4 — сохранить вид
+  Super+A                — домой (0, 0), Super+C — центрировать окно
+  Super+= / Super+- / 0  — зум, Super+0 — 100%
+  Super+Alt+стрелки      — панорамирование холста, Super+колесо — зум
+  Alt+перетаскивание     — двигать окно, Super+перетаскивание — панорама
+  Super+Shift+S          — скриншот области в буфер
+  Super+Q                — закрыть окно, Super+Ctrl+Shift+Q — выйти из driftwm
+  Alt+Shift              — переключить раскладку us/ru
+
+Изоляция от KDE/Plasma (можно держать рядом):
+  • driftwm не трогает ~/.config/kdeglobals, kwinrc, gtk-3.0/settings.ini и т.п.;
+    все его файлы лежат в ~/.config/{driftwm,waybar,swaync,driftwm-shell},
+    ~/.local/bin/driftwm-*, ~/.local/share/driftwm-settings.
+  • в сессии driftwm переменные [env] (GTK_THEME=Adwaita:dark, QT_QPA_PLATFORMTHEME=generic,
+    QT_STYLE_OVERRIDE=Fusion, XDG_CURRENT_DESKTOP=driftwm, пустые KDE_*) не дают темам Plasma
+    попасть в приложения driftwm; портал-бэкенды — ~/.config/xdg-desktop-portal/driftwm-portals.conf.
+  • kitty и fuzzel в driftwm читают конфиги из ~/.config/driftwm-shell/ (kitty — через
+    KITTY_CONFIG_DIRECTORY, fuzzel — обёртка ~/.local/bin/driftwm-fuzzel), поэтому
+    ~/.config/kitty и ~/.config/fuzzel остаются вашими для KDE.
+
+NOTE
