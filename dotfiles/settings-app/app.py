@@ -424,22 +424,63 @@ def open_wallpaper_dir():
 # ---------------------------------------------------------------------------
 
 
+MODE_RE = re.compile(r'^\d{3,5}x\d{3,5}(?:i|p)?(?:@\d{1,4}(?:\.\d+)?)?$')
+
+
+def _drm_paths(name, leaf):
+    return sorted(glob.glob(f'/sys/class/drm/card*-{name}/{leaf}'))
+
+
+def _drm_modes_raw(name):
+    """Разрешения из ядра (без частоты), первое обычно preferred."""
+    out = []
+    for mf in _drm_paths(name, 'modes'):
+        try:
+            for line in Path(mf).read_text().split():
+                mm = re.match(r'^(\d+)x(\d+)(?:i|p)?$', line)
+                if mm:
+                    tup = (int(mm.group(1)), int(mm.group(2)))
+                    if tup not in out:
+                        out.append(tup)
+        except OSError:
+            pass
+    return out
+
+
 def edid_modes(name):
     modes = set()
-    for edid in glob.glob(f'/sys/class/drm/card*-{name}/edid'):
+    for edid in _drm_paths(name, 'edid'):
         if shutil.which('edid-decode'):
             rc, out, _ = run(['edid-decode', edid], timeout=6)
-            for m in re.finditer(r'(\d{3,5})x(\d{3,5})\s+([0-9]+(?:\.[0-9]+)?)\s+Hz', out):
+            # строки вида «1920x1080 60.000 Hz» и «2560x1440@180 Hz»
+            for m in re.finditer(r'(\d{3,5})x(\d{3,5})(?:i|p)?\s+@?\s*([0-9]+(?:\.[0-9]+)?)\s*Hz', out):
                 modes.add((int(m.group(1)), int(m.group(2)), int(round(float(m.group(3))))))
-        if not modes:
-            mf = edid.replace('/edid', '/modes')
-            try:
-                for line in Path(mf).read_text().split():
-                    mm = re.match(r'(\d+)x(\d+)', line)
-                    if mm:
-                        modes.add((int(mm.group(1)), int(mm.group(2)), 60))
-            except OSError:
-                pass
+            # блоки «Detailed mode: Clock N MHz» + строка таймингов (там 180 Гц часто впервые появляется)
+            lines = out.splitlines()
+            for i, line in enumerate(lines):
+                mc = re.search(r'Detailed mode:\s*Clock\s+([0-9]+(?:\.[0-9]+)?)\s*MHz', line)
+                if not mc:
+                    continue
+                nums = None
+                for j in (i + 1, i + 2):
+                    if j >= len(lines):
+                        break
+                    cand = lines[j].split()
+                    if len(cand) >= 8 and all(c.isdigit() for c in cand[:8]):
+                        nums = cand
+                        break
+                if not nums:
+                    continue
+                w, htotal = int(nums[0]), int(nums[3])
+                h, vtotal = int(nums[4]), int(nums[7])
+                if w < 320 or h < 200 or htotal <= 0 or vtotal <= 0:
+                    continue
+                hz = float(mc.group(1)) * 1e6 / (htotal * vtotal)
+                if 10 <= hz <= 1000:
+                    modes.add((w, h, int(round(hz))))
+    if not modes:
+        for (w, h) in _drm_modes_raw(name):
+            modes.add((w, h, 60))
     return sorted(modes, key=lambda t: (-t[0], -t[1], -t[2]))
 
 
@@ -452,14 +493,45 @@ def displays_state():
         name = o.get('name', '?')
         modes = edid_modes(name)
         mode_cfg = toml_get_output(cfg, name, 'mode', 'preferred')
-        scale_cfg = toml_get_output(cfg, name, 'scale', 1.0)
+        scale_raw = toml_get_output(cfg, name, 'scale', None)
+        size = o.get('size', [])
+        # физическое разрешение: из mode, иначе preferred из ядра, иначе size*scale
+        phys = None
+        mm = re.match(r'^(\d+)x(\d+)', str(mode_cfg))
+        if mm:
+            phys = [int(mm.group(1)), int(mm.group(2))]
+        if phys is None:
+            km = _drm_modes_raw(name)
+            if km:
+                phys = [km[0][0], km[0][1]]
+        if scale_raw is not None:
+            try:
+                scale = float(scale_raw)
+            except (TypeError, ValueError):
+                scale = 1.0
+            scale_auto = False
+        else:
+            scale_auto = True
+            if phys and size and size[0]:
+                scale = round(phys[0] / float(size[0]), 2)
+            else:
+                scale = 1.0
+        if phys is None and size and size[0]:
+            phys = [int(round(size[0] * scale)), int(round(size[1] * scale))]
+        cur_hz = None
+        mh = re.search(r'@(\d+(?:\.\d+)?)', str(mode_cfg))
+        if mh:
+            cur_hz = int(round(float(mh.group(1))))
         res.append({
             'name': name,
-            'size': o.get('size', []),
+            'size': size,
+            'size_phys': phys or size,
             'zoom': o.get('zoom', 1.0),
             'active': bool(o.get('active')),
             'mode': str(mode_cfg),
-            'scale': float(scale_cfg) if scale_cfg is not None else 1.0,
+            'mode_hz': cur_hz,
+            'scale': scale,
+            'scale_auto': scale_auto,
             'modes': [{'res': f'{w}x{h}', 'hz': hz, 'w': w, 'h': h} for (w, h, hz) in modes],
         })
     return res
@@ -470,21 +542,77 @@ def display_set(p):
     if not name:
         return {'ok': False, 'error': 'не указан монитор'}
     cfg = read_driftwm_cfg()
+    old_cfg = cfg
     mode = str(p.get('mode', '')).strip()
-    if mode and mode != 'preferred':
-        if not re.fullmatch(r'\d{3,5}x\d{3,5}(@\d{2,3})?', mode):
+    if not mode and p.get('width') and p.get('height'):
+        try:
+            w, h = int(p['width']), int(p['height'])
+        except (TypeError, ValueError):
+            return {'ok': False, 'error': 'неверное разрешение'}
+        if not (320 <= w <= 16384 and 200 <= h <= 16384):
+            return {'ok': False, 'error': 'разрешение вне диапазона (320–16384 × 200–16384)'}
+        hz_in = p.get('hz')
+        if hz_in not in (None, ''):
+            try:
+                hz_f = float(str(hz_in).replace(',', '.'))
+            except (TypeError, ValueError):
+                return {'ok': False, 'error': 'неверная частота'}
+            if not (10 <= hz_f <= 1000):
+                return {'ok': False, 'error': 'частота вне диапазона (10–1000 Гц)'}
+            mode = f'{w}x{h}@{int(round(hz_f))}'
+        else:
+            mode = f'{w}x{h}'
+    if mode:
+        if mode not in ('preferred', 'max') and not MODE_RE.match(mode):
             return {'ok': False, 'error': f'неверный формат режима: {mode}'}
         cfg = toml_set_output(cfg, name, 'mode', mode)
-    try:
-        scale = float(p.get('scale', 1.0))
-        if not (0.5 <= scale <= 4.0):
-            raise ValueError
+    scale_in = p.get('scale')
+    scale = None
+    if scale_in not in (None, ''):
+        try:
+            scale = float(str(scale_in).replace(',', '.'))
+            if not (0.5 <= scale <= 4.0):
+                raise ValueError
+        except (TypeError, ValueError):
+            return {'ok': False, 'error': 'неверный масштаб (0.5–4.0, 1 = 100%)'}
         cfg = toml_set_output(cfg, name, 'scale', round(scale, 2))
-    except (TypeError, ValueError):
-        return {'ok': False, 'error': 'неверный масштаб'}
+    if cfg == old_cfg:
+        return {'ok': True}
     write_driftwm_cfg(cfg)
+    rc, out, err = run(['driftwm', '--check-config'], timeout=6)
+    if rc != 0:
+        write_driftwm_cfg(old_cfg)
+        tail = (err or out).strip().splitlines()
+        return {'ok': False, 'error': 'driftwm не принял конфиг: ' + (tail[-1] if tail else 'ошибка')}
     reload_driftwm()
-    time.sleep(0.8)
+
+    # ждём, пока монитор применит режим (на реальном железе это занимает до ~2 с)
+    mm = re.match(r'^(\d+)x(\d+)', mode)
+    target = None
+    if mm:
+        try:
+            sc = float(scale if scale is not None else toml_get_output(cfg, name, 'scale', 1.0))
+        except (TypeError, ValueError):
+            sc = 1.0
+        if 0.5 <= sc <= 4.0:
+            target = (int(round(int(mm.group(1)) / sc)), int(round(int(mm.group(2)) / sc)))
+    applied = target is None
+    for _ in range(15):
+        time.sleep(0.2)
+        st = driftwm_msg('state')
+        outs = ((st or {}).get('Ok') or {}).get('State', {}).get('outputs', []) if isinstance(st, dict) else []
+        cur = next((o for o in outs if o.get('name') == name), None)
+        if not cur:
+            continue
+        sz = cur.get('size') or []
+        if target is None:
+            applied = True
+            break
+        if len(sz) == 2 and abs(sz[0] - target[0]) <= 2 and abs(sz[1] - target[1]) <= 2:
+            applied = True
+            break
+    if target is not None and not applied:
+        return {'ok': True, 'message': 'Конфиг сохранён, но режим пока не применился — монитор может не поддерживать такой режим'}
     return {'ok': True}
 
 

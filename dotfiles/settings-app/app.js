@@ -146,52 +146,101 @@
   }
 
   /* ---------- рендер: экран ---------- */
-  let displaySel = {}; // name -> {res, hz}
-  function scalePct(v) { return Math.round(v * 100) + '%'; }
+  let displaySel = {}; // name -> {res, hz, scale, hzManual, resManual}
+  function scalePct(v) { return Math.round(Number(v) * 100) + '%'; }
+  function fmtScale(v) { return String(Math.round(Number(v) * 100) / 100); }
+  function parseScale(s) { return parseFloat(String(s || '').replace(',', '.')); }
 
-  function buildDisplayCard(d) {
+  function hzOfRes(modes, res) {
+    return [...new Set(modes.filter((m) => m.res === res).map((m) => m.hz))].sort((a, b) => b - a);
+  }
+
+  function selFor(d) {
     const modes = d.modes || [];
     const resList = [...new Set(modes.map((m) => m.res))];
-    let curRes = '', curHz = null;
-    const mm = /^(\d+x\d+)(?:@(\d+))?$/.exec(d.mode || '');
-    if (mm) { curRes = mm[1]; if (mm[2]) curHz = parseInt(mm[2], 10); }
-    if (!curRes && d.size && d.size.length === 2) curRes = `${d.size[0]}x${d.size[1]}`;
-    if (curRes && !resList.includes(curRes)) resList.unshift(curRes);
-    const hzOf = (res) => [...new Set(modes.filter((m) => m.res === res).map((m) => m.hz))].sort((a, b) => b - a);
-    let hzList = hzOf(curRes);
-    if (curHz && !hzList.includes(curHz)) hzList.unshift(curHz);
-    if (!hzList.length) hzList = [60];
-    if (!displaySel[d.name] || displaySel[d.name].res !== curRes) {
-      displaySel[d.name] = { res: curRes, hz: curHz && hzList.includes(curHz) ? curHz : hzList[0] };
+    let curRes = '';
+    const mm = /^(\d+x\d+)(?:i|p)?(?:@(\d+(?:\.\d+)?))?$/.exec(d.mode || '');
+    if (mm) curRes = mm[1];
+    if (!curRes && d.size && d.size.length === 2) {
+      const sc = Number(d.scale) || 1;
+      curRes = `${Math.round(d.size[0] * sc)}x${Math.round(d.size[1] * sc)}`;
     }
-    const sel = displaySel[d.name];
-    if (!hzList.includes(sel.hz)) sel.hz = hzList[0];
-    const scales = [1, 1.25, 1.5, 1.75, 2];
-    if (!scales.includes(Number(d.scale))) scales.push(Number(d.scale));
-    scales.sort((a, b) => a - b);
+    if (curRes && !resList.includes(curRes)) resList.unshift(curRes);
+    let hzList = hzOfRes(modes, curRes);
+    if (d.mode_hz && !hzList.includes(d.mode_hz)) hzList.unshift(d.mode_hz);
+    if (!hzList.length) hzList = [60];
+    let s = displaySel[d.name];
+    if (!s) s = displaySel[d.name] = { res: curRes, hz: d.mode_hz || hzList[0], scale: Number(d.scale) || 1, hzManual: false, resManual: false };
+    if (!s.touched) {
+      s.res = curRes;
+      s.hz = d.mode_hz || (hzList.includes(s.hz) ? s.hz : hzList[0]);
+      s.scale = Number(d.scale) || 1;
+    }
+    if (!resList.includes(s.res)) s.res = curRes;
+    const curHz = hzOfRes(modes, s.res);
+    if (d.mode_hz && s.res === curRes && !curHz.includes(d.mode_hz)) curHz.unshift(d.mode_hz);
+    if (!curHz.length) curHz.push(s.hz);
+    if (!curHz.includes(s.hz)) s.hz = curHz[0];
+    return { s, modes, resList, hzList: curHz, curRes };
+  }
+
+  function buildDisplayCard(d) {
+    const { s, modes, resList, hzList } = selFor(d);
+    const sel = s;
+    const phys = (d.size_phys && d.size_phys.length === 2) ? `${d.size_phys[0]}×${d.size_phys[1]}` : '—';
     const now = (d.size && d.size.length === 2) ? `${d.size[0]}×${d.size[1]} px` : '—';
     const active = d.active ? ' · активный' : '';
+    const scaleLabel = d.scale_auto ? 'авто' : scalePct(d.scale);
     return `<div class="card display-card" data-name="${esc(d.name)}">
-      <div class="card-head"><h2>󰍹 ${esc(d.name)}</h2><span class="muted">сейчас: ${now} · масштаб ${scalePct(d.scale)} · режим ${esc(d.mode)}${active}</span></div>
+      <div class="card-head"><h2>󰍹 ${esc(d.name)}</h2><span class="muted">сейчас: ${now} · физически ${phys} · масштаб ${scaleLabel} · режим ${esc(d.mode)}${active}</span></div>
       <div class="selects">
         <div class="field"><label>Разрешение</label>
           <select class="d-res">${resList.map((r) => `<option value="${esc(r)}"${r === sel.res ? ' selected' : ''}>${esc(r.replace('x', ' × '))}</option>`).join('')}</select></div>
         <div class="field"><label>Частота обновления</label>
           <select class="d-hz">${hzList.map((h) => `<option value="${h}"${h === sel.hz ? ' selected' : ''}>${h} Гц</option>`).join('')}</select></div>
-        <div class="field"><label>Масштаб</label>
-          <select class="d-scale">${scales.map((s) => `<option value="${s}"${Number(s) === Number(d.scale) ? ' selected' : ''}>${scalePct(s)}${s === 1 ? ' (обычный)' : ''}</option>`).join('')}</select></div>
+        <div class="field"><label>Масштаб (1 = 100%)</label>
+          <input type="number" class="d-scale" min="0.5" max="4" step="0.05" value="${fmtScale(sel.scale)}"></div>
         <div class="field"><label>&nbsp;</label><button class="btn primary d-apply">Применить</button></div>
       </div>
       <div class="muted" style="margin-top:10px">Доступно режимов: ${modes.length} (из EDID монитора). Смена применяется сразу, окна остаются на холсте.</div>
     </div>`;
   }
+
+  function buildCustomCard(displays) {
+    if (!displays.length) return '';
+    const first = displays[0];
+    const phys = (first.size_phys && first.size_phys.length === 2) ? first.size_phys : [1920, 1080];
+    const mmHz = /@(\d+(?:\.\d+)?)/.exec(first.mode || '');
+    const curHz = first.mode_hz || (mmHz ? Math.round(parseFloat(mmHz[1])) : 60) || 60;
+    return `<div class="card display-card" id="display-custom-card" data-name="${esc(first.name)}">
+      <div class="card-head"><h2>󰍹 Свой режим</h2><span class="muted">${displays.length > 1 ? 'введите вручную — применится к ' + esc(first.name) : 'ввести вручную, даже если монитор не перечисляет такой режим'}</span></div>
+      <div class="selects">
+        <div class="field"><label>Монитор</label>
+          <select class="c-mon">${displays.map((d) => `<option value="${esc(d.name)}"${d.name === first.name ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select></div>
+        <div class="field"><label>Ширина, px</label>
+          <input type="number" class="c-w" min="320" max="16384" step="1" value="${phys[0]}"></div>
+        <div class="field"><label>Высота, px</label>
+          <input type="number" class="c-h" min="200" max="16384" step="1" value="${phys[1]}"></div>
+        <div class="field"><label>Частота, Гц</label>
+          <input type="number" class="c-hz" min="10" max="1000" step="1" value="${curHz}"></div>
+        <div class="field"><label>Масштаб (1 = 100%)</label>
+          <input type="number" class="c-scale" min="0.5" max="4" step="0.05" value="${fmtScale(first.scale)}"></div>
+        <div class="field"><label>&nbsp;</label><button class="btn primary c-apply">Применить</button></div>
+      </div>
+      <div class="muted" style="margin-top:10px">Частота любая (например, 180 Гц — введите 180 в «Частота, Гц»). Масштаб любой от 0.5 до 4.0 (1.25 = 125%). Если монитор не поддерживает режим, он может остаться чёрным — тогда верните «preferred» в обычной карточке.</div>
+    </div>`;
+  }
+
   function renderDisplay() {
     const wrap = $('#display-cards');
+    const cw = $('#display-custom');
     if (!S.displays || !S.displays.length) {
       wrap.innerHTML = '<div class="card"><div class="empty">Мониторы не найдены — driftwm не запущен?</div></div>';
+      cw.innerHTML = '';
       return;
     }
     wrap.innerHTML = S.displays.map(buildDisplayCard).join('');
+    cw.innerHTML = buildCustomCard(S.displays);
   }
 
   /* ---------- рендер: Wi-Fi ---------- */
@@ -445,15 +494,20 @@
       const name = card.dataset.name;
       const d = S.displays.find((x) => x.name === name);
       if (!d) return;
+      const sel = displaySel[name] || (displaySel[name] = { res: '', hz: 60, scale: Number(d.scale) || 1 });
       if (e.target.classList.contains('d-res')) {
-        const res = e.target.value;
-        displaySel[name] = { res, hz: null };
-        const card2 = buildDisplayCard(d);
-        card.outerHTML = card2;
+        sel.res = e.target.value;
+        sel.touched = true;
+        const hz = hzOfRes(d.modes || [], sel.res);
+        if (d.mode_hz && sel.res === (/^(\d+x\d+)/.exec(d.mode || '') || [])[1] && !hz.includes(d.mode_hz)) hz.unshift(d.mode_hz);
+        if (!hz.includes(sel.hz)) sel.hz = hz[0] || 60;
+        card.outerHTML = buildDisplayCard(d);
       } else if (e.target.classList.contains('d-hz')) {
-        const sel = displaySel[name] || {};
         sel.hz = parseInt(e.target.value, 10);
-        displaySel[name] = sel;
+        sel.touched = true;
+      } else if (e.target.classList.contains('d-scale')) {
+        const sc = parseScale(e.target.value);
+        if (sc >= 0.5 && sc <= 4.0) { sel.scale = sc; sel.touched = true; }
       }
     });
     $('#display-cards').addEventListener('click', async (e) => {
@@ -463,11 +517,57 @@
       const name = card.dataset.name;
       const res = $('.d-res', card).value;
       const hz = parseInt($('.d-hz', card).value, 10);
-      const scale = parseFloat($('.d-scale', card).value);
+      const scale = parseScale($('.d-scale', card).value);
+      if (!(scale >= 0.5 && scale <= 4.0)) { toast('Масштаб от 0.5 до 4.0 (1 = 100%)', true); return; }
       btn.disabled = true;
       const r = await act('display_set', { name, mode: `${res}@${hz}`, scale });
       btn.disabled = false;
-      if (r && r.ok) { toast(`Режим ${res}@${hz} Гц, масштаб ${scalePct(scale)} — применено`); await refresh(); }
+      if (r && r.ok) {
+        if (r.message) toast(r.message);
+        else toast(`Режим ${res}@${hz} Гц, масштаб ${scalePct(scale)} — применено`);
+        const sel = displaySel[name];
+        if (sel) sel.touched = false;
+        await refresh();
+      }
+    });
+
+    // свой режим (ручной ввод)
+    $('#display-custom').addEventListener('click', async (e) => {
+      const btn = e.target.closest('.c-apply');
+      if (!btn) return;
+      const card = btn.closest('#display-custom-card');
+      if (!card) return;
+      const name = $('.c-mon', card).value;
+      const w = parseInt($('.c-w', card).value, 10);
+      const h = parseInt($('.c-h', card).value, 10);
+      const hz = parseFloat(String($('.c-hz', card).value).replace(',', '.'));
+      const scale = parseScale($('.c-scale', card).value);
+      if (!(w >= 320 && w <= 16384 && h >= 200 && h <= 16384)) { toast('Разрешение вне диапазона (320–16384 × 200–16384)', true); return; }
+      if (!(hz >= 10 && hz <= 1000)) { toast('Частота вне диапазона (10–1000 Гц)', true); return; }
+      if (!(scale >= 0.5 && scale <= 4.0)) { toast('Масштаб от 0.5 до 4.0 (1 = 100%)', true); return; }
+      btn.disabled = true;
+      const r = await act('display_set', { name, width: w, height: h, hz, scale });
+      btn.disabled = false;
+      if (r && r.ok) {
+        if (r.message) toast(r.message);
+        else toast(`Свой режим ${w}×${h}@${hz} Гц, масштаб ${scalePct(scale)} — применено`);
+        const sel = displaySel[name];
+        if (sel) sel.touched = false;
+        await refresh();
+      }
+    });
+    $('#display-custom').addEventListener('change', (e) => {
+      // при смене монитора в ручном блоке подставить его физический размер и масштаб
+      if (!e.target.classList.contains('c-mon')) return;
+      const card = e.target.closest('#display-custom-card');
+      const d = S.displays.find((x) => x.name === e.target.value);
+      if (!card || !d) return;
+      const phys = (d.size_phys && d.size_phys.length === 2) ? d.size_phys : (d.size || [1920, 1080]);
+      $('.c-w', card).value = phys[0];
+      $('.c-h', card).value = phys[1];
+      const hz = d.mode_hz || ((/@(\d+(?:\.\d+)?)/.exec(d.mode || '') || [])[1]) || 60;
+      $('.c-hz', card).value = hz;
+      $('.c-scale', card).value = fmtScale(d.scale || 1);
     });
 
     // Wi-Fi

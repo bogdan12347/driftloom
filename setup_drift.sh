@@ -2909,22 +2909,63 @@ def open_wallpaper_dir():
 # ---------------------------------------------------------------------------
 
 
+MODE_RE = re.compile(r'^\d{3,5}x\d{3,5}(?:i|p)?(?:@\d{1,4}(?:\.\d+)?)?$')
+
+
+def _drm_paths(name, leaf):
+    return sorted(glob.glob(f'/sys/class/drm/card*-{name}/{leaf}'))
+
+
+def _drm_modes_raw(name):
+    """Разрешения из ядра (без частоты), первое обычно preferred."""
+    out = []
+    for mf in _drm_paths(name, 'modes'):
+        try:
+            for line in Path(mf).read_text().split():
+                mm = re.match(r'^(\d+)x(\d+)(?:i|p)?$', line)
+                if mm:
+                    tup = (int(mm.group(1)), int(mm.group(2)))
+                    if tup not in out:
+                        out.append(tup)
+        except OSError:
+            pass
+    return out
+
+
 def edid_modes(name):
     modes = set()
-    for edid in glob.glob(f'/sys/class/drm/card*-{name}/edid'):
+    for edid in _drm_paths(name, 'edid'):
         if shutil.which('edid-decode'):
             rc, out, _ = run(['edid-decode', edid], timeout=6)
-            for m in re.finditer(r'(\d{3,5})x(\d{3,5})\s+([0-9]+(?:\.[0-9]+)?)\s+Hz', out):
+            # строки вида «1920x1080 60.000 Hz» и «2560x1440@180 Hz»
+            for m in re.finditer(r'(\d{3,5})x(\d{3,5})(?:i|p)?\s+@?\s*([0-9]+(?:\.[0-9]+)?)\s*Hz', out):
                 modes.add((int(m.group(1)), int(m.group(2)), int(round(float(m.group(3))))))
-        if not modes:
-            mf = edid.replace('/edid', '/modes')
-            try:
-                for line in Path(mf).read_text().split():
-                    mm = re.match(r'(\d+)x(\d+)', line)
-                    if mm:
-                        modes.add((int(mm.group(1)), int(mm.group(2)), 60))
-            except OSError:
-                pass
+            # блоки «Detailed mode: Clock N MHz» + строка таймингов (там 180 Гц часто впервые появляется)
+            lines = out.splitlines()
+            for i, line in enumerate(lines):
+                mc = re.search(r'Detailed mode:\s*Clock\s+([0-9]+(?:\.[0-9]+)?)\s*MHz', line)
+                if not mc:
+                    continue
+                nums = None
+                for j in (i + 1, i + 2):
+                    if j >= len(lines):
+                        break
+                    cand = lines[j].split()
+                    if len(cand) >= 8 and all(c.isdigit() for c in cand[:8]):
+                        nums = cand
+                        break
+                if not nums:
+                    continue
+                w, htotal = int(nums[0]), int(nums[3])
+                h, vtotal = int(nums[4]), int(nums[7])
+                if w < 320 or h < 200 or htotal <= 0 or vtotal <= 0:
+                    continue
+                hz = float(mc.group(1)) * 1e6 / (htotal * vtotal)
+                if 10 <= hz <= 1000:
+                    modes.add((w, h, int(round(hz))))
+    if not modes:
+        for (w, h) in _drm_modes_raw(name):
+            modes.add((w, h, 60))
     return sorted(modes, key=lambda t: (-t[0], -t[1], -t[2]))
 
 
@@ -2937,14 +2978,45 @@ def displays_state():
         name = o.get('name', '?')
         modes = edid_modes(name)
         mode_cfg = toml_get_output(cfg, name, 'mode', 'preferred')
-        scale_cfg = toml_get_output(cfg, name, 'scale', 1.0)
+        scale_raw = toml_get_output(cfg, name, 'scale', None)
+        size = o.get('size', [])
+        # физическое разрешение: из mode, иначе preferred из ядра, иначе size*scale
+        phys = None
+        mm = re.match(r'^(\d+)x(\d+)', str(mode_cfg))
+        if mm:
+            phys = [int(mm.group(1)), int(mm.group(2))]
+        if phys is None:
+            km = _drm_modes_raw(name)
+            if km:
+                phys = [km[0][0], km[0][1]]
+        if scale_raw is not None:
+            try:
+                scale = float(scale_raw)
+            except (TypeError, ValueError):
+                scale = 1.0
+            scale_auto = False
+        else:
+            scale_auto = True
+            if phys and size and size[0]:
+                scale = round(phys[0] / float(size[0]), 2)
+            else:
+                scale = 1.0
+        if phys is None and size and size[0]:
+            phys = [int(round(size[0] * scale)), int(round(size[1] * scale))]
+        cur_hz = None
+        mh = re.search(r'@(\d+(?:\.\d+)?)', str(mode_cfg))
+        if mh:
+            cur_hz = int(round(float(mh.group(1))))
         res.append({
             'name': name,
-            'size': o.get('size', []),
+            'size': size,
+            'size_phys': phys or size,
             'zoom': o.get('zoom', 1.0),
             'active': bool(o.get('active')),
             'mode': str(mode_cfg),
-            'scale': float(scale_cfg) if scale_cfg is not None else 1.0,
+            'mode_hz': cur_hz,
+            'scale': scale,
+            'scale_auto': scale_auto,
             'modes': [{'res': f'{w}x{h}', 'hz': hz, 'w': w, 'h': h} for (w, h, hz) in modes],
         })
     return res
@@ -2955,21 +3027,77 @@ def display_set(p):
     if not name:
         return {'ok': False, 'error': 'не указан монитор'}
     cfg = read_driftwm_cfg()
+    old_cfg = cfg
     mode = str(p.get('mode', '')).strip()
-    if mode and mode != 'preferred':
-        if not re.fullmatch(r'\d{3,5}x\d{3,5}(@\d{2,3})?', mode):
+    if not mode and p.get('width') and p.get('height'):
+        try:
+            w, h = int(p['width']), int(p['height'])
+        except (TypeError, ValueError):
+            return {'ok': False, 'error': 'неверное разрешение'}
+        if not (320 <= w <= 16384 and 200 <= h <= 16384):
+            return {'ok': False, 'error': 'разрешение вне диапазона (320–16384 × 200–16384)'}
+        hz_in = p.get('hz')
+        if hz_in not in (None, ''):
+            try:
+                hz_f = float(str(hz_in).replace(',', '.'))
+            except (TypeError, ValueError):
+                return {'ok': False, 'error': 'неверная частота'}
+            if not (10 <= hz_f <= 1000):
+                return {'ok': False, 'error': 'частота вне диапазона (10–1000 Гц)'}
+            mode = f'{w}x{h}@{int(round(hz_f))}'
+        else:
+            mode = f'{w}x{h}'
+    if mode:
+        if mode not in ('preferred', 'max') and not MODE_RE.match(mode):
             return {'ok': False, 'error': f'неверный формат режима: {mode}'}
         cfg = toml_set_output(cfg, name, 'mode', mode)
-    try:
-        scale = float(p.get('scale', 1.0))
-        if not (0.5 <= scale <= 4.0):
-            raise ValueError
+    scale_in = p.get('scale')
+    scale = None
+    if scale_in not in (None, ''):
+        try:
+            scale = float(str(scale_in).replace(',', '.'))
+            if not (0.5 <= scale <= 4.0):
+                raise ValueError
+        except (TypeError, ValueError):
+            return {'ok': False, 'error': 'неверный масштаб (0.5–4.0, 1 = 100%)'}
         cfg = toml_set_output(cfg, name, 'scale', round(scale, 2))
-    except (TypeError, ValueError):
-        return {'ok': False, 'error': 'неверный масштаб'}
+    if cfg == old_cfg:
+        return {'ok': True}
     write_driftwm_cfg(cfg)
+    rc, out, err = run(['driftwm', '--check-config'], timeout=6)
+    if rc != 0:
+        write_driftwm_cfg(old_cfg)
+        tail = (err or out).strip().splitlines()
+        return {'ok': False, 'error': 'driftwm не принял конфиг: ' + (tail[-1] if tail else 'ошибка')}
     reload_driftwm()
-    time.sleep(0.8)
+
+    # ждём, пока монитор применит режим (на реальном железе это занимает до ~2 с)
+    mm = re.match(r'^(\d+)x(\d+)', mode)
+    target = None
+    if mm:
+        try:
+            sc = float(scale if scale is not None else toml_get_output(cfg, name, 'scale', 1.0))
+        except (TypeError, ValueError):
+            sc = 1.0
+        if 0.5 <= sc <= 4.0:
+            target = (int(round(int(mm.group(1)) / sc)), int(round(int(mm.group(2)) / sc)))
+    applied = target is None
+    for _ in range(15):
+        time.sleep(0.2)
+        st = driftwm_msg('state')
+        outs = ((st or {}).get('Ok') or {}).get('State', {}).get('outputs', []) if isinstance(st, dict) else []
+        cur = next((o for o in outs if o.get('name') == name), None)
+        if not cur:
+            continue
+        sz = cur.get('size') or []
+        if target is None:
+            applied = True
+            break
+        if len(sz) == 2 and abs(sz[0] - target[0]) <= 2 and abs(sz[1] - target[1]) <= 2:
+            applied = True
+            break
+    if target is not None and not applied:
+        return {'ok': True, 'message': 'Конфиг сохранён, но режим пока не применился — монитор может не поддерживать такой режим'}
     return {'ok': True}
 
 
@@ -3574,9 +3702,11 @@ write_file "$HOME/.local/share/driftwm-settings/index.html" 644 <<'EOF_APP_HTML'
         <div class="card notice" id="display-note">
           <span class="ni">󰍹</span>
           <div>Разрешение и частота обновления берутся из EDID монитора (<code>edid-decode</code>),
-          масштаб — из <code>[[outputs]]</code> driftwm. Изменения применяются сразу (reload-config).</div>
+          масштаб — из <code>[[outputs]]</code> driftwm (можно ввести любой от 0.5 до 4.0).
+          Изменения применяются сразу.</div>
         </div>
         <div id="display-cards"></div>
+        <div id="display-custom"></div>
       </section>
 
       <!-- Wi-Fi -->
@@ -3973,6 +4103,15 @@ select {
 }
 select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 select option { background: #161a2e; color: #eef1fb; }
+.field input[type="number"], .field input[type="text"] {
+  -webkit-appearance: none; appearance: none;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--line); border-radius: 11px; color: var(--text);
+  padding: 8px 12px; font-family: inherit; font-size: 12.5px; font-weight: 600;
+  outline: none; width: 132px; box-sizing: border-box;
+}
+.field input[type="number"]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.field input::placeholder { color: var(--muted); font-weight: 500; }
 
 .info-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
 .info-cell { padding: 10px 12px; border-radius: 13px; background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(255, 255, 255, 0.07); }
@@ -4158,52 +4297,101 @@ write_file "$HOME/.local/share/driftwm-settings/app.js" 644 <<'EOF_APP_JS'
   }
 
   /* ---------- рендер: экран ---------- */
-  let displaySel = {}; // name -> {res, hz}
-  function scalePct(v) { return Math.round(v * 100) + '%'; }
+  let displaySel = {}; // name -> {res, hz, scale, hzManual, resManual}
+  function scalePct(v) { return Math.round(Number(v) * 100) + '%'; }
+  function fmtScale(v) { return String(Math.round(Number(v) * 100) / 100); }
+  function parseScale(s) { return parseFloat(String(s || '').replace(',', '.')); }
 
-  function buildDisplayCard(d) {
+  function hzOfRes(modes, res) {
+    return [...new Set(modes.filter((m) => m.res === res).map((m) => m.hz))].sort((a, b) => b - a);
+  }
+
+  function selFor(d) {
     const modes = d.modes || [];
     const resList = [...new Set(modes.map((m) => m.res))];
-    let curRes = '', curHz = null;
-    const mm = /^(\d+x\d+)(?:@(\d+))?$/.exec(d.mode || '');
-    if (mm) { curRes = mm[1]; if (mm[2]) curHz = parseInt(mm[2], 10); }
-    if (!curRes && d.size && d.size.length === 2) curRes = `${d.size[0]}x${d.size[1]}`;
-    if (curRes && !resList.includes(curRes)) resList.unshift(curRes);
-    const hzOf = (res) => [...new Set(modes.filter((m) => m.res === res).map((m) => m.hz))].sort((a, b) => b - a);
-    let hzList = hzOf(curRes);
-    if (curHz && !hzList.includes(curHz)) hzList.unshift(curHz);
-    if (!hzList.length) hzList = [60];
-    if (!displaySel[d.name] || displaySel[d.name].res !== curRes) {
-      displaySel[d.name] = { res: curRes, hz: curHz && hzList.includes(curHz) ? curHz : hzList[0] };
+    let curRes = '';
+    const mm = /^(\d+x\d+)(?:i|p)?(?:@(\d+(?:\.\d+)?))?$/.exec(d.mode || '');
+    if (mm) curRes = mm[1];
+    if (!curRes && d.size && d.size.length === 2) {
+      const sc = Number(d.scale) || 1;
+      curRes = `${Math.round(d.size[0] * sc)}x${Math.round(d.size[1] * sc)}`;
     }
-    const sel = displaySel[d.name];
-    if (!hzList.includes(sel.hz)) sel.hz = hzList[0];
-    const scales = [1, 1.25, 1.5, 1.75, 2];
-    if (!scales.includes(Number(d.scale))) scales.push(Number(d.scale));
-    scales.sort((a, b) => a - b);
+    if (curRes && !resList.includes(curRes)) resList.unshift(curRes);
+    let hzList = hzOfRes(modes, curRes);
+    if (d.mode_hz && !hzList.includes(d.mode_hz)) hzList.unshift(d.mode_hz);
+    if (!hzList.length) hzList = [60];
+    let s = displaySel[d.name];
+    if (!s) s = displaySel[d.name] = { res: curRes, hz: d.mode_hz || hzList[0], scale: Number(d.scale) || 1, hzManual: false, resManual: false };
+    if (!s.touched) {
+      s.res = curRes;
+      s.hz = d.mode_hz || (hzList.includes(s.hz) ? s.hz : hzList[0]);
+      s.scale = Number(d.scale) || 1;
+    }
+    if (!resList.includes(s.res)) s.res = curRes;
+    const curHz = hzOfRes(modes, s.res);
+    if (d.mode_hz && s.res === curRes && !curHz.includes(d.mode_hz)) curHz.unshift(d.mode_hz);
+    if (!curHz.length) curHz.push(s.hz);
+    if (!curHz.includes(s.hz)) s.hz = curHz[0];
+    return { s, modes, resList, hzList: curHz, curRes };
+  }
+
+  function buildDisplayCard(d) {
+    const { s, modes, resList, hzList } = selFor(d);
+    const sel = s;
+    const phys = (d.size_phys && d.size_phys.length === 2) ? `${d.size_phys[0]}×${d.size_phys[1]}` : '—';
     const now = (d.size && d.size.length === 2) ? `${d.size[0]}×${d.size[1]} px` : '—';
     const active = d.active ? ' · активный' : '';
+    const scaleLabel = d.scale_auto ? 'авто' : scalePct(d.scale);
     return `<div class="card display-card" data-name="${esc(d.name)}">
-      <div class="card-head"><h2>󰍹 ${esc(d.name)}</h2><span class="muted">сейчас: ${now} · масштаб ${scalePct(d.scale)} · режим ${esc(d.mode)}${active}</span></div>
+      <div class="card-head"><h2>󰍹 ${esc(d.name)}</h2><span class="muted">сейчас: ${now} · физически ${phys} · масштаб ${scaleLabel} · режим ${esc(d.mode)}${active}</span></div>
       <div class="selects">
         <div class="field"><label>Разрешение</label>
           <select class="d-res">${resList.map((r) => `<option value="${esc(r)}"${r === sel.res ? ' selected' : ''}>${esc(r.replace('x', ' × '))}</option>`).join('')}</select></div>
         <div class="field"><label>Частота обновления</label>
           <select class="d-hz">${hzList.map((h) => `<option value="${h}"${h === sel.hz ? ' selected' : ''}>${h} Гц</option>`).join('')}</select></div>
-        <div class="field"><label>Масштаб</label>
-          <select class="d-scale">${scales.map((s) => `<option value="${s}"${Number(s) === Number(d.scale) ? ' selected' : ''}>${scalePct(s)}${s === 1 ? ' (обычный)' : ''}</option>`).join('')}</select></div>
+        <div class="field"><label>Масштаб (1 = 100%)</label>
+          <input type="number" class="d-scale" min="0.5" max="4" step="0.05" value="${fmtScale(sel.scale)}"></div>
         <div class="field"><label>&nbsp;</label><button class="btn primary d-apply">Применить</button></div>
       </div>
       <div class="muted" style="margin-top:10px">Доступно режимов: ${modes.length} (из EDID монитора). Смена применяется сразу, окна остаются на холсте.</div>
     </div>`;
   }
+
+  function buildCustomCard(displays) {
+    if (!displays.length) return '';
+    const first = displays[0];
+    const phys = (first.size_phys && first.size_phys.length === 2) ? first.size_phys : [1920, 1080];
+    const mmHz = /@(\d+(?:\.\d+)?)/.exec(first.mode || '');
+    const curHz = first.mode_hz || (mmHz ? Math.round(parseFloat(mmHz[1])) : 60) || 60;
+    return `<div class="card display-card" id="display-custom-card" data-name="${esc(first.name)}">
+      <div class="card-head"><h2>󰍹 Свой режим</h2><span class="muted">${displays.length > 1 ? 'введите вручную — применится к ' + esc(first.name) : 'ввести вручную, даже если монитор не перечисляет такой режим'}</span></div>
+      <div class="selects">
+        <div class="field"><label>Монитор</label>
+          <select class="c-mon">${displays.map((d) => `<option value="${esc(d.name)}"${d.name === first.name ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select></div>
+        <div class="field"><label>Ширина, px</label>
+          <input type="number" class="c-w" min="320" max="16384" step="1" value="${phys[0]}"></div>
+        <div class="field"><label>Высота, px</label>
+          <input type="number" class="c-h" min="200" max="16384" step="1" value="${phys[1]}"></div>
+        <div class="field"><label>Частота, Гц</label>
+          <input type="number" class="c-hz" min="10" max="1000" step="1" value="${curHz}"></div>
+        <div class="field"><label>Масштаб (1 = 100%)</label>
+          <input type="number" class="c-scale" min="0.5" max="4" step="0.05" value="${fmtScale(first.scale)}"></div>
+        <div class="field"><label>&nbsp;</label><button class="btn primary c-apply">Применить</button></div>
+      </div>
+      <div class="muted" style="margin-top:10px">Частота любая (например, 180 Гц — введите 180 в «Частота, Гц»). Масштаб любой от 0.5 до 4.0 (1.25 = 125%). Если монитор не поддерживает режим, он может остаться чёрным — тогда верните «preferred» в обычной карточке.</div>
+    </div>`;
+  }
+
   function renderDisplay() {
     const wrap = $('#display-cards');
+    const cw = $('#display-custom');
     if (!S.displays || !S.displays.length) {
       wrap.innerHTML = '<div class="card"><div class="empty">Мониторы не найдены — driftwm не запущен?</div></div>';
+      cw.innerHTML = '';
       return;
     }
     wrap.innerHTML = S.displays.map(buildDisplayCard).join('');
+    cw.innerHTML = buildCustomCard(S.displays);
   }
 
   /* ---------- рендер: Wi-Fi ---------- */
@@ -4457,15 +4645,20 @@ write_file "$HOME/.local/share/driftwm-settings/app.js" 644 <<'EOF_APP_JS'
       const name = card.dataset.name;
       const d = S.displays.find((x) => x.name === name);
       if (!d) return;
+      const sel = displaySel[name] || (displaySel[name] = { res: '', hz: 60, scale: Number(d.scale) || 1 });
       if (e.target.classList.contains('d-res')) {
-        const res = e.target.value;
-        displaySel[name] = { res, hz: null };
-        const card2 = buildDisplayCard(d);
-        card.outerHTML = card2;
+        sel.res = e.target.value;
+        sel.touched = true;
+        const hz = hzOfRes(d.modes || [], sel.res);
+        if (d.mode_hz && sel.res === (/^(\d+x\d+)/.exec(d.mode || '') || [])[1] && !hz.includes(d.mode_hz)) hz.unshift(d.mode_hz);
+        if (!hz.includes(sel.hz)) sel.hz = hz[0] || 60;
+        card.outerHTML = buildDisplayCard(d);
       } else if (e.target.classList.contains('d-hz')) {
-        const sel = displaySel[name] || {};
         sel.hz = parseInt(e.target.value, 10);
-        displaySel[name] = sel;
+        sel.touched = true;
+      } else if (e.target.classList.contains('d-scale')) {
+        const sc = parseScale(e.target.value);
+        if (sc >= 0.5 && sc <= 4.0) { sel.scale = sc; sel.touched = true; }
       }
     });
     $('#display-cards').addEventListener('click', async (e) => {
@@ -4475,11 +4668,57 @@ write_file "$HOME/.local/share/driftwm-settings/app.js" 644 <<'EOF_APP_JS'
       const name = card.dataset.name;
       const res = $('.d-res', card).value;
       const hz = parseInt($('.d-hz', card).value, 10);
-      const scale = parseFloat($('.d-scale', card).value);
+      const scale = parseScale($('.d-scale', card).value);
+      if (!(scale >= 0.5 && scale <= 4.0)) { toast('Масштаб от 0.5 до 4.0 (1 = 100%)', true); return; }
       btn.disabled = true;
       const r = await act('display_set', { name, mode: `${res}@${hz}`, scale });
       btn.disabled = false;
-      if (r && r.ok) { toast(`Режим ${res}@${hz} Гц, масштаб ${scalePct(scale)} — применено`); await refresh(); }
+      if (r && r.ok) {
+        if (r.message) toast(r.message);
+        else toast(`Режим ${res}@${hz} Гц, масштаб ${scalePct(scale)} — применено`);
+        const sel = displaySel[name];
+        if (sel) sel.touched = false;
+        await refresh();
+      }
+    });
+
+    // свой режим (ручной ввод)
+    $('#display-custom').addEventListener('click', async (e) => {
+      const btn = e.target.closest('.c-apply');
+      if (!btn) return;
+      const card = btn.closest('#display-custom-card');
+      if (!card) return;
+      const name = $('.c-mon', card).value;
+      const w = parseInt($('.c-w', card).value, 10);
+      const h = parseInt($('.c-h', card).value, 10);
+      const hz = parseFloat(String($('.c-hz', card).value).replace(',', '.'));
+      const scale = parseScale($('.c-scale', card).value);
+      if (!(w >= 320 && w <= 16384 && h >= 200 && h <= 16384)) { toast('Разрешение вне диапазона (320–16384 × 200–16384)', true); return; }
+      if (!(hz >= 10 && hz <= 1000)) { toast('Частота вне диапазона (10–1000 Гц)', true); return; }
+      if (!(scale >= 0.5 && scale <= 4.0)) { toast('Масштаб от 0.5 до 4.0 (1 = 100%)', true); return; }
+      btn.disabled = true;
+      const r = await act('display_set', { name, width: w, height: h, hz, scale });
+      btn.disabled = false;
+      if (r && r.ok) {
+        if (r.message) toast(r.message);
+        else toast(`Свой режим ${w}×${h}@${hz} Гц, масштаб ${scalePct(scale)} — применено`);
+        const sel = displaySel[name];
+        if (sel) sel.touched = false;
+        await refresh();
+      }
+    });
+    $('#display-custom').addEventListener('change', (e) => {
+      // при смене монитора в ручном блоке подставить его физический размер и масштаб
+      if (!e.target.classList.contains('c-mon')) return;
+      const card = e.target.closest('#display-custom-card');
+      const d = S.displays.find((x) => x.name === e.target.value);
+      if (!card || !d) return;
+      const phys = (d.size_phys && d.size_phys.length === 2) ? d.size_phys : (d.size || [1920, 1080]);
+      $('.c-w', card).value = phys[0];
+      $('.c-h', card).value = phys[1];
+      const hz = d.mode_hz || ((/@(\d+(?:\.\d+)?)/.exec(d.mode || '') || [])[1]) || 60;
+      $('.c-hz', card).value = hz;
+      $('.c-scale', card).value = fmtScale(d.scale || 1);
     });
 
     // Wi-Fi
