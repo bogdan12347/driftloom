@@ -1,4 +1,4 @@
-# driftwm · Liquid Glass dotfiles
+# driftloom — Liquid Glass дотфайлы для driftwm
 
 Оформление рабочего окружения для Wayland-композитора **driftwm** (бесконечный холст,
 Arch Linux) в стиле Liquid Glass: плавающая верхняя панель Waybar из стеклянных капсул,
@@ -47,8 +47,8 @@ Spotlight-лаунчер fuzzel, уведомления swaync, терминал
 ## Установка
 
 ```bash
-git clone https://github.com/<ваш-логин>/<имя-репозитория>.git ~/driftwm-liquid-glass
-cd ~/driftwm-liquid-glass
+git clone https://github.com/bogdan12347/driftloom.git ~/driftloom
+cd ~/driftloom
 bash setup_drift.sh
 ```
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  setup_drift.sh — driftwm + Liquid Glass дотфайлы (Waybar, fuzzel, kitty,
+#  setup_drift.sh — driftloom: Liquid Glass дотфайлы для driftwm (Waybar, fuzzel, kitty,
 #  swaync) и настройки: Wi-Fi, Bluetooth, обои (картинка или живое видео).
 #  Дистрибутив: Arch Linux. Запускать ОТ ОБЫЧНОГО ПОЛЬЗОВАТЕЛЯ (не root).
 #
