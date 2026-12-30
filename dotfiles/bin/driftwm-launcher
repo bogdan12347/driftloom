@@ -97,17 +97,29 @@ def mix_hex(c1, c2, ratio):
 def load_appearance():
     design = 'liquid-glass'
     accent = DEFAULT_ACCENT
+    width, height = 600, 660
     try:
         data = json.loads(APPEARANCE_FILE.read_text(encoding='utf-8'))
+        if not isinstance(data, dict):
+            data = {}
         value = data.get('design')
         if value in ('liquid-glass', 'material-you', 'apple-aqua', 'monochrome'):
             design = value
         value = data.get('accent')
         if isinstance(value, str) and re.fullmatch(r'#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?', value):
             accent = value
+        # размер лаунчера настраивается в приложении настроек (Внешний вид → Лаунчер)
+        try:
+            width = max(360, min(1600, int(data.get('launcher_width', width))))
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            height = max(320, min(1200, int(data.get('launcher_height', height))))
+        except Exception:  # noqa: BLE001
+            pass
     except Exception:  # noqa: BLE001
         pass
-    return design, accent
+    return design, accent, width, height
 
 
 def strip_field_codes(text):
@@ -563,7 +575,7 @@ def _sized_icon(theme, name, size):
 
 class Launcher:
     def __init__(self):
-        self.design, self.accent = load_appearance()
+        self.design, self.accent, self.width, self.height = load_appearance()
         self.apps = load_apps()
         self.cur_cat = 'all'
         self.query = ''
@@ -616,7 +628,7 @@ class Launcher:
                 print(f'driftwm-launcher: layer-shell: {e}', file=sys.stderr)
         else:
             # запасной режим без gtk-layer-shell (обычное окно)
-            self.win.set_default_size(600, 660)
+            self.win.set_default_size(self.width, self.height)
 
         self.win.connect('destroy', Gtk.main_quit)
         self.win.connect('key-press-event', self._on_key)
@@ -637,7 +649,7 @@ class Launcher:
         # панель вкладок-категорий внизу.
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         panel.get_style_context().add_class('panel')
-        panel.set_size_request(600, 660)
+        panel.set_size_request(self.width, self.height)
         panel.set_halign(Gtk.Align.CENTER)
         panel.set_valign(Gtk.Align.CENTER)
         overlay.add_overlay(panel)

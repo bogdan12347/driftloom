@@ -4,6 +4,7 @@
 # fuzzel.ini, управляет обоями (swaybg/mpvpaper), Wi-Fi (nmcli), Bluetooth
 # (bluetoothctl), звуком (wpctl), уведомлениями (swaync-client) и экраном
 # (разрешение/частота из EDID + масштаб через [[outputs]] driftwm).
+import fcntl
 import glob
 import json
 import os
@@ -44,6 +45,8 @@ DEFAULT_APPEARANCE = {
     'glass_alpha': 0.42,
     'bar_radius': 999,
     'bar_height': 40,
+    'launcher_width': 600,
+    'launcher_height': 660,
     'hidden_modules': [],
 }
 
@@ -137,6 +140,7 @@ CAPSULE_SELECTORS = [
     '#custom-settings',
 ]
 
+
 # ---------------------------------------------------------------------------
 #  утилиты
 # ---------------------------------------------------------------------------
@@ -209,13 +213,15 @@ def design_css(a):
     acc = effective_accent(a)
     alpha = float(a.get('glass_alpha', 0.42))
     caps = ',\n'.join(CAPSULE_SELECTORS)
+    # фон самой панели (.modules-center) + всех капсул следует выбранному дизайну
+    panel_caps = '.modules-center,\n' + caps
     if design == 'liquid-glass':
         return ''
 
     if design == 'material-you':
         surface = mix_hex('#121424', acc, 0.16)
         return f'''/* ---------- Дизайн: Material You ---------- */
-{caps} {{
+{panel_caps} {{
   background-color: {rgba(surface, alpha)};
   background-image: none;
   border: 1px solid {rgba(acc, 0.32)};
@@ -240,7 +246,7 @@ tooltip {{
     if design == 'apple-aqua':
         surface = mix_hex('#0b2a45', acc, 0.12)
         return f'''/* ---------- Дизайн: Apple Aqua ---------- */
-{caps} {{
+{panel_caps} {{
   background-color: {rgba(surface, alpha)};
   background-image: linear-gradient(180deg,
       rgba(255, 255, 255, 0.52) 0%,
@@ -272,7 +278,7 @@ tooltip {{
 
     if design == 'monochrome':
         return f'''/* ---------- Дизайн: Монохром ---------- */
-{caps} {{
+{panel_caps} {{
   background-color: {rgba('#121316', alpha)};
   background-image: none;
   border: 1px solid rgba(255, 255, 255, 0.20);
@@ -449,6 +455,8 @@ def load_appearance():
         a['glass_alpha'] = round(max(0.10, min(0.95, float(a['glass_alpha']))), 2)
         a['bar_radius'] = max(0, min(999, int(a['bar_radius'])))
         a['bar_height'] = max(32, min(64, int(a['bar_height'])))
+        a['launcher_width'] = max(360, min(1600, int(a['launcher_width'])))
+        a['launcher_height'] = max(320, min(1200, int(a['launcher_height'])))
     except Exception:  # noqa: BLE001
         a.update(DEFAULT_APPEARANCE)
     hm = a.get('hidden_modules')
@@ -549,18 +557,55 @@ def render_waybar():
         pass
 
 
+WAYBAR_RESTART_LOCK = threading.Lock()
+
+
+def _waybar_running():
+    rc, out, _ = run(['pgrep', '-x', 'waybar'], timeout=3)
+    return bool(out.strip()) if rc == 0 else False
+
+
 def restart_waybar():
-    run(['pkill', '-x', 'waybar'], timeout=3)
-    time.sleep(0.35)
-    env = os.environ.copy()
-    env['LANG'] = 'ru_RU.UTF-8'
-    env.setdefault('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')
-    try:
-        subprocess.Popen(['waybar'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         env=env, start_new_session=True)
-    except Exception as ex:  # noqa: BLE001
-        return str(ex)
-    return None
+    """Перезапустить Waybar без дублей: частые клики в настройках не должны
+    порождать несколько панелей. Перезапуски сериализуются (потоки + flock),
+    старый процесс дожидается завершения (SIGTERM, затем SIGKILL)."""
+    with WAYBAR_RESTART_LOCK:
+        lockf = None
+        try:
+            lock_dir = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
+            lockf = open(lock_dir / 'driftwm-waybar-restart.lock', 'w')
+            try:
+                fcntl.flock(lockf, fcntl.LOCK_EX)
+            except OSError:
+                pass
+        except OSError:
+            lockf = None
+        try:
+            run(['pkill', '-x', 'waybar'], timeout=3)
+            deadline = time.time() + 2.0
+            while time.time() < deadline:
+                if not _waybar_running():
+                    break
+                time.sleep(0.05)
+            if _waybar_running():
+                run(['pkill', '-9', '-x', 'waybar'], timeout=3)
+                time.sleep(0.15)
+            env = os.environ.copy()
+            env['LANG'] = 'ru_RU.UTF-8'
+            env.setdefault('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')
+            try:
+                subprocess.Popen(['waybar'], stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+            except Exception as ex:  # noqa: BLE001
+                return str(ex)
+            return None
+        finally:
+            if lockf is not None:
+                try:
+                    fcntl.flock(lockf, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+                lockf.close()
 
 
 def wm_state():
@@ -614,6 +659,15 @@ def set_wm(p):
 
 def set_waybar(p):
     a = load_appearance()
+    only_launcher = bool(p) and set(p) <= {'launcher_width', 'launcher_height'}
+    if 'launcher_width' in p:
+        a['launcher_width'] = max(360, min(1600, int(p['launcher_width'])))
+    if 'launcher_height' in p:
+        a['launcher_height'] = max(320, min(1200, int(p['launcher_height'])))
+    if only_launcher:
+        # размер лаунчера не влияет на Waybar — просто сохраняем в appearance.json
+        save_appearance(a)
+        return {'ok': True}
     if 'design' in p and p['design'] in DESIGN_IDS:
         a['design'] = p['design']
     if 'accent' in p and valid_hex(str(p['accent'])):

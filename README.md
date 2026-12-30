@@ -41,7 +41,8 @@ Arch Linux): единая панель Waybar с четырьмя дизайна
   Клавиатура: печатайте сразу, `↑↓`, `Enter`, `Tab`/`Shift+Tab`, `Esc`; мышь тоже
   работает. Открывается по `Super+Space`, `Super+D` или ✦ в панели; повторный вызов
   закрывает. Оформление следует выбранному дизайну и акценту из `appearance.json`;
-  fuzzel остался только для dmenu-меню (Wi-Fi, Bluetooth, обои, настройки).
+  размер панели (ширина/высота) настраивается в приложении настроек. fuzzel остался
+  только для dmenu-меню (Wi-Fi, Bluetooth, обои, настройки).
 - **Wi-Fi и Bluetooth из панели**: меню сетей и устройств (fuzzel + `nmcli` /
   `bluetoothctl`), подключение с вводом пароля в стеклянном терминале.
 - **Обои**: галерея `~/Pictures/wallpapers`, выбор картинки или живого видео
@@ -52,10 +53,14 @@ Arch Linux): единая панель Waybar с четырьмя дизайна
   и масштабом)**, Wi-Fi,
   Bluetooth, звук, уведомления, клавиатура, система.
 - **Дизайны и тонкая настройка панели** (в «Настройки → Внешний вид»):
-  - 4 дизайна: **Liquid Glass**, **Material You**, **Apple Aqua**, **Монохром**;
+  - 4 дизайна: **Liquid Glass**, **Material You**, **Apple Aqua**, **Монохром** — фон
+    самой верхней панели (и капсул) у каждого дизайна свой: тёмное глянцевое стекло,
+    тональная поверхность с акцентной кромкой, голубое глянцевое стекло Aqua или
+    матовый монохром без градиентов;
   - **38 готовых расцветок** (Catppuccin, Nord, Gruvbox, Tokyo Night, Material You, Apple Aqua, монохром) + свой цвет (HEX/палитра);
   - форма капсул: **пилюля / скруглённые / квадраты** и плавное скругление;
   - прозрачность стекла и высота панели;
+  - **размер лаунчера** — ширина и высота его панели;
   - **скрытие и возврат любого элемента панели** (окна, статистика, центр, часы,
     погода, сеть, Bluetooth, трей, раскладка, значок мелодии, настройки и т.д.);
   - кнопка **«Тёмная тема везде»** — переводит GTK/GNOME/XDG, `settings.ini`,
@@ -89,7 +94,7 @@ bash setup_drift.sh
 1. проверяет и при необходимости ставит пакеты pacman (`waybar fuzzel kitty swaync swaybg swaylock
    xwayland-satellite xdg-desktop-portal* grim slurp wl-clipboard cliphist playerctl
    brightnessctl networkmanager wireplumber pipewire pipewire-pulse polkit-gnome bluez
-   bluez-utils zenity mpv python-gobject gtk-layer-shell webkit2gtk-4.1 v4l-utils libdrm
+   bluez-utils zenity mpv python-gobject python-cairo gtk-layer-shell webkit2gtk-4.1 v4l-utils libdrm
    ttf-jetbrains-mono-nerd inter-font adwaita-fonts adwaita-icon-theme jq librsvg
    libnotify curl base-devel git rust cargo pkgconf meson ninja libdisplay-info libinput
    libxkbcommon seatd mesa wayland wayland-protocols`);
@@ -169,7 +174,7 @@ driftwm сам запустит панель, уведомления и обои
 
 - Шестерёнка `⚙` в панели, капсула статистики, «Настройки driftwm» в лаунчере или
   `driftwm-settings-app` (можно `--page display|wifi|bluetooth|audio|notifications|keyboard|system`).
-- Что можно настроить: **дизайн** (Liquid Glass / Material You / Apple Aqua / Монохром), **38 расцветок и свой цвет**, форма капсул (пилюля/скруглённые/квадраты), прозрачность и высота панели, **скрытие/возврат любого модуля панели**, обои (картинка/видео/галерея), кнопка **«Тёмная тема везде»** (GTK/GNOME/XDG/KDE),
+- Что можно настроить: **дизайн** (Liquid Glass / Material You / Apple Aqua / Монохром), **38 расцветок и свой цвет**, форма капсул (пилюля/скруглённые/квадраты), прозрачность и высота панели, **размер лаунчера**, **скрытие/возврат любого модуля панели**, обои (картинка/видео/галерея), кнопка **«Тёмная тема везде»** (GTK/GNOME/XDG/KDE),
   скругление и прозрачность окон, blur, скорость анимаций, фокус за курсором, прилипание; **экран: разрешение, частота обновления (Гц) и
   масштаб** (режимы берутся из EDID через `edid-decode` из `v4l-utils`, плюс блок «Свой режим» для
   любой частоты и масштаба, применяются сразу); Wi-Fi,
