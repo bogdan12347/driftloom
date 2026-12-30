@@ -418,7 +418,7 @@ write_file "${DEST}/waybar/config.jsonc" 644 <<'EOF_WAYBAR_CONFIG'
   "margin-left": 12,
   "margin-right": 12,
 
-  "modules-left": ["custom/launcher", "custom/win-1", "custom/win-2", "custom/win-3", "custom/win-4", "custom/stats"],
+  "modules-left": ["custom/launcher", "custom/win-1", "custom/win-2", "custom/win-3", "custom/win-more", "custom/stats"],
   "modules-center": ["custom/canvas", "custom/home", "custom/bookmark-1", "custom/bookmark-2", "custom/bookmark-3", "custom/bookmark-4"],
   "modules-right": ["custom/clock", "custom/screenshot", "custom/wallpaper", "custom/dnd", "custom/weather", "mpris", "network", "custom/bluetooth", "tray", "custom/layout", "custom/settings"],
 
@@ -430,7 +430,8 @@ write_file "${DEST}/waybar/config.jsonc" 644 <<'EOF_WAYBAR_CONFIG'
     "on-click": "$HOME/.local/bin/driftwm-fuzzel"
   },
 
-  // Слот 1 — активное окно (app + заголовок), слоты 2–4 — остальные окна.
+  // Слот 1 — активное окно (app + заголовок), слоты 2–3 — ещё два окна;
+  // остальные (если есть) прячутся за стрелкой custom/win-more.
   "custom/win-1": {
     "exec": "$HOME/.config/waybar/scripts/driftwm-windows.sh 1",
     "return-type": "json",
@@ -455,13 +456,14 @@ write_file "${DEST}/waybar/config.jsonc" 644 <<'EOF_WAYBAR_CONFIG'
     "on-click-right": "$HOME/.config/waybar/scripts/driftwm-win-action.sh close 3",
     "on-click-middle": "$HOME/.config/waybar/scripts/driftwm-win-action.sh suspend 3"
   },
-  "custom/win-4": {
-    "exec": "$HOME/.config/waybar/scripts/driftwm-windows.sh 4",
+  // Стрелка «ещё окна»: если окон больше 3 (активное + 2), появляется капсула «›».
+  // Клик открывает меню невместившихся окон; пока меню открыто, стрелка повёрнута «‹».
+  "custom/win-more": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-win-more.sh",
     "return-type": "json",
     "hide-empty-text": true,
-    "on-click": "$HOME/.config/waybar/scripts/driftwm-win-action.sh focus 4",
-    "on-click-right": "$HOME/.config/waybar/scripts/driftwm-win-action.sh close 4",
-    "on-click-middle": "$HOME/.config/waybar/scripts/driftwm-win-action.sh suspend 4"
+    "tooltip": true,
+    "on-click": "$HOME/.config/waybar/scripts/driftwm-win-menu.sh"
   },
 
   "custom/stats": {
@@ -647,7 +649,7 @@ window#waybar {
 #custom-win-1,
 #custom-win-2,
 #custom-win-3,
-#custom-win-4,
+#custom-win-more,
 #custom-stats,
 .modules-center,
 #custom-clock,
@@ -697,17 +699,27 @@ window#waybar {
   background-color: rgba(30, 34, 58, 0.50);
 }
 #custom-win-2,
-#custom-win-3,
-#custom-win-4 {
+#custom-win-3 {
   padding: 0 11px;
   font-size: 11.5px;
+  color: #d5dcf6;
+}
+#custom-win-more {
+  padding: 0 10px;
+  font-size: 15px;
+  font-weight: 700;
   color: #d5dcf6;
 }
 #custom-win-1:hover,
 #custom-win-2:hover,
 #custom-win-3:hover,
-#custom-win-4:hover {
+#custom-win-more:hover {
   background-color: rgba(255, 255, 255, 0.20);
+  color: #ffffff;
+}
+#custom-win-more.open {
+  background-color: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.40);
   color: #ffffff;
 }
 
@@ -1048,6 +1060,110 @@ driftwm msg --json subscribe 2>/dev/null | jq -c --unbuffered --argjson n "$slot
         }
     end'
 EOF_WAYBAR_WINDOWS
+
+write_file "${DEST}/waybar/scripts/driftwm-win-more.sh" 755 <<'EOF_WAYBAR_WINMORE'
+#!/usr/bin/env bash
+# driftwm-win-more.sh — Waybar: капсула-стрелка «ещё окна».
+# Показывает «›», когда окон больше, чем помещается в панели (3 слота: активное + 2),
+# и «‹», пока открыто меню невместившихся окон (driftwm-win-menu.sh).
+# Печатает JSON-строки для custom/win-more.
+set -u
+VISIBLE="${DRIFTWM_WAYBAR_VISIBLE:-3}"
+FLAG="${XDG_RUNTIME_DIR:-/tmp}/driftwm-win-menu.flag"
+
+if ! driftwm msg --json state >/dev/null 2>&1; then
+  printf '%s\n' '{"text":"","tooltip":"","class":"empty"}'
+  exit 0
+fi
+
+last=""
+while :; do
+  open=0
+  [ -f "$FLAG" ] && open=1
+  if st="$(driftwm msg --json state 2>/dev/null)"; then
+    line="$(printf '%s' "$st" | jq -c --argjson open "$open" --argjson vis "$VISIBLE" '
+      (.Ok.State.windows // []) as $w
+      | ($w | length) as $n
+      | if $n <= $vis then
+          {text:"", tooltip:"", class:"empty"}
+        else
+          ($n - $vis) as $hid
+          | { text: (if $open == 1 then "‹" else "›" end),
+              tooltip: "Ещё окон: \($hid)\nЛКМ — показать невместившиеся окна",
+              class: (if $open == 1 then "more open" else "more" end) }
+        end')"
+    if [ "$line" != "$last" ]; then
+      printf '%s\n' "$line"
+      last="$line"
+    fi
+  fi
+  sleep 0.25
+done
+EOF_WAYBAR_WINMORE
+
+write_file "${DEST}/waybar/scripts/driftwm-win-menu.sh" 755 <<'EOF_WAYBAR_WINMENU'
+#!/usr/bin/env bash
+# driftwm-win-menu.sh — меню окон, не поместившихся в панель (fuzzel).
+# Вызывается кликом по стрелке «›» (custom/win-more). Выбор окна:
+# фокус, а для свёрнутого в stand-in — relaunch.
+set -u
+VISIBLE="${DRIFTWM_WAYBAR_VISIBLE:-3}"
+FLAG="${XDG_RUNTIME_DIR:-/tmp}/driftwm-win-menu.flag"
+FUZZEL="${HOME}/.local/bin/driftwm-fuzzel"
+[ -x "$FUZZEL" ] || FUZZEL="fuzzel"
+
+state="$(driftwm msg --json state 2>/dev/null)" || exit 0
+
+mapfile -t rows < <(printf '%s\n' "$state" | jq -r --argjson vis "$VISIBLE" '
+  def appicon:
+    if . == null then "󰣆"
+    elif . == "kitty" then "󰄛"
+    elif . == "foot" then "󰞷"
+    elif . == "firefox" or . == "librewolf" then "󰈹"
+    elif . == "chromium" or . == "google-chrome" then "󰊯"
+    elif . == "fuzzel" then "󰀵"
+    elif . == "org.gnome.Nautilus" then "󰉋"
+    elif . == "mpv" then "󰕧"
+    elif . == "swaync" then "󰂚"
+    else "󰣆" end;
+  def clip($s; $w): if ($s | length) > $w then ($s[0:$w - 1] + "…") else $s end;
+  (.Ok.State.windows // [])[$vis:] | .[]
+  | . as $w
+  | ($w.app_id // "") as $raw
+  | (if $raw == "" then "window" else $raw end) as $app
+  | (($w.title // "") | gsub("[\n\t]+"; " ")) as $title
+  | "\($w.id)\t\(if $w.suspended then "󰏤 " else "" end)\($app | appicon)  \($app)\(if $title != "" then "  ·  " + clip($title; 46) else "" end)"')
+
+[ "${#rows[@]}" -gt 0 ] || exit 0
+
+ids=()
+labels=()
+for row in "${rows[@]}"; do
+  ids+=("${row%%$'\t'*}")
+  labels+=("${row#*$'\t'}")
+done
+
+touch "$FLAG"
+trap 'rm -f "$FLAG"' EXIT INT TERM
+
+chosen="$(printf '%s\n' "${labels[@]}" | "$FUZZEL" --dmenu --prompt="Ещё окна  " \
+  --placeholder="Выбрать окно…" --width 64 --lines $(( ${#labels[@]} + 1 )) 2>/dev/null || true)"
+[ -z "$chosen" ] && exit 0
+
+id=""
+for i in "${!labels[@]}"; do
+  if [ "${labels[$i]}" = "$chosen" ]; then id="${ids[$i]}"; break; fi
+done
+[ -n "$id" ] || exit 0
+
+susp="$(printf '%s\n' "$state" | jq -r --argjson id "$id" \
+  '(.Ok.State.windows // [])[] | select(.id == $id) | .suspended' | head -1)"
+if [ "$susp" = true ]; then
+  driftwm msg relaunch --id "$id" >/dev/null 2>&1 || true
+else
+  driftwm msg focus --id "$id" >/dev/null 2>&1 || true
+fi
+EOF_WAYBAR_WINMENU
 
 write_file "${DEST}/waybar/scripts/driftwm-win-action.sh" 755 <<'EOF_WAYBAR_WINACTION'
 #!/usr/bin/env bash
@@ -2209,7 +2325,7 @@ window#waybar {
 #custom-win-1,
 #custom-win-2,
 #custom-win-3,
-#custom-win-4,
+#custom-win-more,
 #custom-stats,
 .modules-center,
 #custom-clock,
@@ -2259,17 +2375,27 @@ window#waybar {
   background-color: rgba(30, 34, 58, 0.50);
 }
 #custom-win-2,
-#custom-win-3,
-#custom-win-4 {
+#custom-win-3 {
   padding: 0 11px;
   font-size: 11.5px;
+  color: #d5dcf6;
+}
+#custom-win-more {
+  padding: 0 10px;
+  font-size: 15px;
+  font-weight: 700;
   color: #d5dcf6;
 }
 #custom-win-1:hover,
 #custom-win-2:hover,
 #custom-win-3:hover,
-#custom-win-4:hover {
+#custom-win-more:hover {
   background-color: rgba(255, 255, 255, 0.20);
+  color: #ffffff;
+}
+#custom-win-more.open {
+  background-color: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.40);
   color: #ffffff;
 }
 

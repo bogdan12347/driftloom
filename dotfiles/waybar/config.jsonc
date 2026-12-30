@@ -14,7 +14,7 @@
   "margin-left": 12,
   "margin-right": 12,
 
-  "modules-left": ["custom/launcher", "custom/win-1", "custom/win-2", "custom/win-3", "custom/win-4", "custom/stats"],
+  "modules-left": ["custom/launcher", "custom/win-1", "custom/win-2", "custom/win-3", "custom/win-more", "custom/stats"],
   "modules-center": ["custom/canvas", "custom/home", "custom/bookmark-1", "custom/bookmark-2", "custom/bookmark-3", "custom/bookmark-4"],
   "modules-right": ["custom/clock", "custom/screenshot", "custom/wallpaper", "custom/dnd", "custom/weather", "mpris", "network", "custom/bluetooth", "tray", "custom/layout", "custom/settings"],
 
@@ -26,7 +26,8 @@
     "on-click": "$HOME/.local/bin/driftwm-fuzzel"
   },
 
-  // Слот 1 — активное окно (app + заголовок), слоты 2–4 — остальные окна.
+  // Слот 1 — активное окно (app + заголовок), слоты 2–3 — ещё два окна;
+  // остальные (если есть) прячутся за стрелкой custom/win-more.
   "custom/win-1": {
     "exec": "$HOME/.config/waybar/scripts/driftwm-windows.sh 1",
     "return-type": "json",
@@ -51,13 +52,14 @@
     "on-click-right": "$HOME/.config/waybar/scripts/driftwm-win-action.sh close 3",
     "on-click-middle": "$HOME/.config/waybar/scripts/driftwm-win-action.sh suspend 3"
   },
-  "custom/win-4": {
-    "exec": "$HOME/.config/waybar/scripts/driftwm-windows.sh 4",
+  // Стрелка «ещё окна»: если окон больше 3 (активное + 2), появляется капсула «›».
+  // Клик открывает меню невместившихся окон; пока меню открыто, стрелка повёрнута «‹».
+  "custom/win-more": {
+    "exec": "$HOME/.config/waybar/scripts/driftwm-win-more.sh",
     "return-type": "json",
     "hide-empty-text": true,
-    "on-click": "$HOME/.config/waybar/scripts/driftwm-win-action.sh focus 4",
-    "on-click-right": "$HOME/.config/waybar/scripts/driftwm-win-action.sh close 4",
-    "on-click-middle": "$HOME/.config/waybar/scripts/driftwm-win-action.sh suspend 4"
+    "tooltip": true,
+    "on-click": "$HOME/.config/waybar/scripts/driftwm-win-menu.sh"
   },
 
   "custom/stats": {

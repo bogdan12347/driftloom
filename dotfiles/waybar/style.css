@@ -36,7 +36,7 @@ window#waybar {
 #custom-win-1,
 #custom-win-2,
 #custom-win-3,
-#custom-win-4,
+#custom-win-more,
 #custom-stats,
 .modules-center,
 #custom-clock,
@@ -86,17 +86,27 @@ window#waybar {
   background-color: rgba(30, 34, 58, 0.50);
 }
 #custom-win-2,
-#custom-win-3,
-#custom-win-4 {
+#custom-win-3 {
   padding: 0 11px;
   font-size: 11.5px;
+  color: #d5dcf6;
+}
+#custom-win-more {
+  padding: 0 10px;
+  font-size: 15px;
+  font-weight: 700;
   color: #d5dcf6;
 }
 #custom-win-1:hover,
 #custom-win-2:hover,
 #custom-win-3:hover,
-#custom-win-4:hover {
+#custom-win-more:hover {
   background-color: rgba(255, 255, 255, 0.20);
+  color: #ffffff;
+}
+#custom-win-more.open {
+  background-color: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.40);
   color: #ffffff;
 }
 
