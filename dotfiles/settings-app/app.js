@@ -158,6 +158,11 @@
     setRange($('#wb-alpha'), wb.glass_alpha); $('#v-wb-alpha').textContent = Math.round(wb.glass_alpha * 100) + '%';
     setRange($('#wb-radius'), wb.bar_radius); $('#v-wb-radius').textContent = fmtRadius(wb.bar_radius);
     setRange($('#wb-height'), wb.bar_height); $('#v-wb-height').textContent = wb.bar_height + ' px';
+
+    // лаунчер
+    const lnW = wb.launcher_width || 600, lnH = wb.launcher_height || 660;
+    setRange($('#ln-width'), lnW); $('#v-ln-width').textContent = lnW + ' px';
+    setRange($('#ln-height'), lnH); $('#v-ln-height').textContent = lnH + ' px';
     $$('.shape-btn').forEach((b) => {
       const sh = b.dataset.shape;
       const on = sh === 'pill' ? wb.bar_radius >= 999 : (sh === 'square' ? wb.bar_radius === 0 : (wb.bar_radius > 0 && wb.bar_radius < 120));
@@ -535,6 +540,8 @@
     bindRange($('#wb-alpha'), $('#v-wb-alpha'), (v) => Math.round(v * 100) + '%', 'set_waybar', 'glass_alpha', false);
     bindRange($('#wb-radius'), $('#v-wb-radius'), fmtRadius, 'set_waybar', 'bar_radius', true);
     bindRange($('#wb-height'), $('#v-wb-height'), (v) => v + ' px', 'set_waybar', 'bar_height', true);
+    bindRange($('#ln-width'), $('#v-ln-width'), (v) => v + ' px', 'set_waybar', 'launcher_width', true);
+    bindRange($('#ln-height'), $('#v-ln-height'), (v) => v + ' px', 'set_waybar', 'launcher_height', true);
     $$('.shape-btn').forEach((b) => b.addEventListener('click', async () => {
       const sh = b.dataset.shape;
       const r = sh === 'pill' ? 999 : (sh === 'square' ? 0 : 18);

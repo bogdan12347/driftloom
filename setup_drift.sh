@@ -4070,17 +4070,29 @@ def mix_hex(c1, c2, ratio):
 def load_appearance():
     design = 'liquid-glass'
     accent = DEFAULT_ACCENT
+    width, height = 600, 660
     try:
         data = json.loads(APPEARANCE_FILE.read_text(encoding='utf-8'))
+        if not isinstance(data, dict):
+            data = {}
         value = data.get('design')
         if value in ('liquid-glass', 'material-you', 'apple-aqua', 'monochrome'):
             design = value
         value = data.get('accent')
         if isinstance(value, str) and re.fullmatch(r'#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?', value):
             accent = value
+        # размер лаунчера настраивается в приложении настроек (Внешний вид → Лаунчер)
+        try:
+            width = max(360, min(1600, int(data.get('launcher_width', width))))
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            height = max(320, min(1200, int(data.get('launcher_height', height))))
+        except Exception:  # noqa: BLE001
+            pass
     except Exception:  # noqa: BLE001
         pass
-    return design, accent
+    return design, accent, width, height
 
 
 def strip_field_codes(text):
@@ -4536,7 +4548,7 @@ def _sized_icon(theme, name, size):
 
 class Launcher:
     def __init__(self):
-        self.design, self.accent = load_appearance()
+        self.design, self.accent, self.width, self.height = load_appearance()
         self.apps = load_apps()
         self.cur_cat = 'all'
         self.query = ''
@@ -4589,7 +4601,7 @@ class Launcher:
                 print(f'driftwm-launcher: layer-shell: {e}', file=sys.stderr)
         else:
             # запасной режим без gtk-layer-shell (обычное окно)
-            self.win.set_default_size(600, 660)
+            self.win.set_default_size(self.width, self.height)
 
         self.win.connect('destroy', Gtk.main_quit)
         self.win.connect('key-press-event', self._on_key)
@@ -4610,7 +4622,7 @@ class Launcher:
         # панель вкладок-категорий внизу.
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         panel.get_style_context().add_class('panel')
-        panel.set_size_request(600, 660)
+        panel.set_size_request(self.width, self.height)
         panel.set_halign(Gtk.Align.CENTER)
         panel.set_valign(Gtk.Align.CENTER)
         overlay.add_overlay(panel)
@@ -5497,6 +5509,8 @@ DEFAULT_APPEARANCE = {
     'glass_alpha': 0.42,
     'bar_radius': 999,
     'bar_height': 40,
+    'launcher_width': 600,
+    'launcher_height': 660,
     'hidden_modules': [],
 }
 
@@ -5588,6 +5602,35 @@ CAPSULE_SELECTORS = [
     '#custom-screenshot', '#custom-wallpaper', '#custom-dnd', '#custom-weather',
     '#custom-music', '#network', '#custom-bluetooth', '#tray', '#custom-layout',
     '#custom-settings',
+]
+
+# Свой оттенок фона у каждой капсулы верхней панели (как отдельные «панели задач»)
+CAPSULE_TINTS = [
+    ('#custom-launcher', '#82aaff'),
+    ('#custom-win-1', '#b4befe'),
+    ('#custom-win-2', '#c099ff'),
+    ('#custom-win-3', '#f5c2e7'),
+    ('#custom-win-more', '#ff966c'),
+    ('#custom-stats', '#4fd6be'),
+    ('#group-center-nav', '#7dcfff'),
+    ('#custom-clock', '#ffc777'),
+    ('#custom-screenshot', '#9ece6a'),
+    ('#custom-wallpaper', '#e0af68'),
+    ('#custom-dnd', '#f7768e'),
+    ('#custom-weather', '#89dceb'),
+    ('#custom-music', '#bb9af7'),
+    ('#network', '#2ac3de'),
+    ('#custom-bluetooth', '#73daca'),
+    ('#tray', '#c0caf5'),
+    ('#custom-layout', '#c3e88d'),
+    ('#custom-settings', '#f38ba8'),
+]
+
+# Для монохрома — разные ступени серого, чтобы капсулы всё равно отличались
+MONO_CAPSULE_TINTS = [
+    '#3a3d44', '#26282d', '#4a4e57', '#1c1e22', '#565b66', '#2f3238',
+    '#41454d', '#222428', '#4f545e', '#2b2e34', '#3d4048', '#25272c',
+    '#484c55', '#1f2125', '#525761', '#33363c', '#454952', '#292c31',
 ]
 
 # ---------------------------------------------------------------------------
@@ -5763,6 +5806,30 @@ tooltip {{
     return ''
 
 
+def capsule_css(a):
+    """Фон для каждой капсулы панели свой: оттенок смешивается со стеклом дизайна."""
+    design = a.get('design', 'liquid-glass')
+    alpha = float(a.get('glass_alpha', 0.42))
+    acc = effective_accent(a)
+    if design == 'material-you':
+        base = mix_hex('#121424', acc, 0.16)
+        ratio = 0.38
+    elif design == 'apple-aqua':
+        base = mix_hex('#0b2a45', acc, 0.12)
+        ratio = 0.40
+    else:
+        base = '#121424'
+        ratio = 0.42
+    lines = ['/* ---------- Свой фон у каждой капсулы панели ---------- */']
+    for i, (sel, tint) in enumerate(CAPSULE_TINTS):
+        if design == 'monochrome':
+            color = MONO_CAPSULE_TINTS[i % len(MONO_CAPSULE_TINTS)]
+        else:
+            color = mix_hex(base, tint, ratio)
+        lines.append(f'{sel} {{ background-color: {rgba(color, alpha)}; }}')
+    return '\n'.join(lines) + '\n'
+
+
 # ---------------------------------------------------------------------------
 #  мини-правка TOML (точечные замены ключей в секциях)
 # ---------------------------------------------------------------------------
@@ -5902,6 +5969,8 @@ def load_appearance():
         a['glass_alpha'] = round(max(0.10, min(0.95, float(a['glass_alpha']))), 2)
         a['bar_radius'] = max(0, min(999, int(a['bar_radius'])))
         a['bar_height'] = max(32, min(64, int(a['bar_height'])))
+        a['launcher_width'] = max(360, min(1600, int(a['launcher_width'])))
+        a['launcher_height'] = max(320, min(1200, int(a['launcher_height'])))
     except Exception:  # noqa: BLE001
         a.update(DEFAULT_APPEARANCE)
     hm = a.get('hidden_modules')
@@ -5953,7 +6022,7 @@ def render_waybar():
     css = css.replace('__GLASS_BG__', rgba('#121424', a['glass_alpha']))
     rad = '999px' if a['bar_radius'] >= 999 else f"{int(a['bar_radius'])}px"
     css = css.replace('__BAR_RADIUS__', rad)
-    css = css.replace('__DESIGN_OVERRIDES__', design_css(a))
+    css = css.replace('__DESIGN_OVERRIDES__', design_css(a) + capsule_css(a))
     hidden = set(a.get('hidden_modules') or [])
     center_items = next(items for g, _t, items in WAYBAR_MODULES if g == 'center')
     if not any(mod not in hidden for mod, _label in center_items):
@@ -6067,6 +6136,15 @@ def set_wm(p):
 
 def set_waybar(p):
     a = load_appearance()
+    only_launcher = bool(p) and set(p) <= {'launcher_width', 'launcher_height'}
+    if 'launcher_width' in p:
+        a['launcher_width'] = max(360, min(1600, int(p['launcher_width'])))
+    if 'launcher_height' in p:
+        a['launcher_height'] = max(320, min(1200, int(p['launcher_height'])))
+    if only_launcher:
+        # размер лаунчера не влияет на Waybar — просто сохраняем в appearance.json
+        save_appearance(a)
+        return {'ok': True}
     if 'design' in p and p['design'] in DESIGN_IDS:
         a['design'] = p['design']
     if 'accent' in p and valid_hex(str(p['accent'])):
@@ -7080,6 +7158,18 @@ write_file "$HOME/.local/share/driftwm-settings/index.html" 644 <<'EOF_APP_HTML'
         </div>
 
         <div class="card">
+          <div class="card-head"><h2>Лаунчер</h2><span class="muted">driftwm-launcher · размер панели</span></div>
+          <div class="row">
+            <div class="row-label"><b>Ширина</b><span>px</span></div>
+            <div class="row-ctl"><input type="range" id="ln-width" min="360" max="1000" step="10"><span class="val" id="v-ln-width"></span></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><b>Высота</b><span>px</span></div>
+            <div class="row-ctl"><input type="range" id="ln-height" min="360" max="960" step="10"><span class="val" id="v-ln-height"></span></div>
+          </div>
+        </div>
+
+        <div class="card">
           <div class="card-head"><h2>Элементы панели</h2><span class="muted">любой модуль можно скрыть и вернуть</span><button class="btn small ghost" id="modules-reset">Показать все</button></div>
           <div id="module-groups"></div>
         </div>
@@ -7755,6 +7845,11 @@ write_file "$HOME/.local/share/driftwm-settings/app.js" 644 <<'EOF_APP_JS'
     setRange($('#wb-alpha'), wb.glass_alpha); $('#v-wb-alpha').textContent = Math.round(wb.glass_alpha * 100) + '%';
     setRange($('#wb-radius'), wb.bar_radius); $('#v-wb-radius').textContent = fmtRadius(wb.bar_radius);
     setRange($('#wb-height'), wb.bar_height); $('#v-wb-height').textContent = wb.bar_height + ' px';
+
+    // лаунчер
+    const lnW = wb.launcher_width || 600, lnH = wb.launcher_height || 660;
+    setRange($('#ln-width'), lnW); $('#v-ln-width').textContent = lnW + ' px';
+    setRange($('#ln-height'), lnH); $('#v-ln-height').textContent = lnH + ' px';
     $$('.shape-btn').forEach((b) => {
       const sh = b.dataset.shape;
       const on = sh === 'pill' ? wb.bar_radius >= 999 : (sh === 'square' ? wb.bar_radius === 0 : (wb.bar_radius > 0 && wb.bar_radius < 120));
@@ -8132,6 +8227,8 @@ write_file "$HOME/.local/share/driftwm-settings/app.js" 644 <<'EOF_APP_JS'
     bindRange($('#wb-alpha'), $('#v-wb-alpha'), (v) => Math.round(v * 100) + '%', 'set_waybar', 'glass_alpha', false);
     bindRange($('#wb-radius'), $('#v-wb-radius'), fmtRadius, 'set_waybar', 'bar_radius', true);
     bindRange($('#wb-height'), $('#v-wb-height'), (v) => v + ' px', 'set_waybar', 'bar_height', true);
+    bindRange($('#ln-width'), $('#v-ln-width'), (v) => v + ' px', 'set_waybar', 'launcher_width', true);
+    bindRange($('#ln-height'), $('#v-ln-height'), (v) => v + ' px', 'set_waybar', 'launcher_height', true);
     $$('.shape-btn').forEach((b) => b.addEventListener('click', async () => {
       const sh = b.dataset.shape;
       const r = sh === 'pill' ? 999 : (sh === 'square' ? 0 : 18);

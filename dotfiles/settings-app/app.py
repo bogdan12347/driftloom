@@ -44,6 +44,8 @@ DEFAULT_APPEARANCE = {
     'glass_alpha': 0.42,
     'bar_radius': 999,
     'bar_height': 40,
+    'launcher_width': 600,
+    'launcher_height': 660,
     'hidden_modules': [],
 }
 
@@ -135,6 +137,35 @@ CAPSULE_SELECTORS = [
     '#custom-screenshot', '#custom-wallpaper', '#custom-dnd', '#custom-weather',
     '#custom-music', '#network', '#custom-bluetooth', '#tray', '#custom-layout',
     '#custom-settings',
+]
+
+# Свой оттенок фона у каждой капсулы верхней панели (как отдельные «панели задач»)
+CAPSULE_TINTS = [
+    ('#custom-launcher', '#82aaff'),
+    ('#custom-win-1', '#b4befe'),
+    ('#custom-win-2', '#c099ff'),
+    ('#custom-win-3', '#f5c2e7'),
+    ('#custom-win-more', '#ff966c'),
+    ('#custom-stats', '#4fd6be'),
+    ('#group-center-nav', '#7dcfff'),
+    ('#custom-clock', '#ffc777'),
+    ('#custom-screenshot', '#9ece6a'),
+    ('#custom-wallpaper', '#e0af68'),
+    ('#custom-dnd', '#f7768e'),
+    ('#custom-weather', '#89dceb'),
+    ('#custom-music', '#bb9af7'),
+    ('#network', '#2ac3de'),
+    ('#custom-bluetooth', '#73daca'),
+    ('#tray', '#c0caf5'),
+    ('#custom-layout', '#c3e88d'),
+    ('#custom-settings', '#f38ba8'),
+]
+
+# Для монохрома — разные ступени серого, чтобы капсулы всё равно отличались
+MONO_CAPSULE_TINTS = [
+    '#3a3d44', '#26282d', '#4a4e57', '#1c1e22', '#565b66', '#2f3238',
+    '#41454d', '#222428', '#4f545e', '#2b2e34', '#3d4048', '#25272c',
+    '#484c55', '#1f2125', '#525761', '#33363c', '#454952', '#292c31',
 ]
 
 # ---------------------------------------------------------------------------
@@ -310,6 +341,30 @@ tooltip {{
     return ''
 
 
+def capsule_css(a):
+    """Фон для каждой капсулы панели свой: оттенок смешивается со стеклом дизайна."""
+    design = a.get('design', 'liquid-glass')
+    alpha = float(a.get('glass_alpha', 0.42))
+    acc = effective_accent(a)
+    if design == 'material-you':
+        base = mix_hex('#121424', acc, 0.16)
+        ratio = 0.38
+    elif design == 'apple-aqua':
+        base = mix_hex('#0b2a45', acc, 0.12)
+        ratio = 0.40
+    else:
+        base = '#121424'
+        ratio = 0.42
+    lines = ['/* ---------- Свой фон у каждой капсулы панели ---------- */']
+    for i, (sel, tint) in enumerate(CAPSULE_TINTS):
+        if design == 'monochrome':
+            color = MONO_CAPSULE_TINTS[i % len(MONO_CAPSULE_TINTS)]
+        else:
+            color = mix_hex(base, tint, ratio)
+        lines.append(f'{sel} {{ background-color: {rgba(color, alpha)}; }}')
+    return '\n'.join(lines) + '\n'
+
+
 # ---------------------------------------------------------------------------
 #  мини-правка TOML (точечные замены ключей в секциях)
 # ---------------------------------------------------------------------------
@@ -449,6 +504,8 @@ def load_appearance():
         a['glass_alpha'] = round(max(0.10, min(0.95, float(a['glass_alpha']))), 2)
         a['bar_radius'] = max(0, min(999, int(a['bar_radius'])))
         a['bar_height'] = max(32, min(64, int(a['bar_height'])))
+        a['launcher_width'] = max(360, min(1600, int(a['launcher_width'])))
+        a['launcher_height'] = max(320, min(1200, int(a['launcher_height'])))
     except Exception:  # noqa: BLE001
         a.update(DEFAULT_APPEARANCE)
     hm = a.get('hidden_modules')
@@ -500,7 +557,7 @@ def render_waybar():
     css = css.replace('__GLASS_BG__', rgba('#121424', a['glass_alpha']))
     rad = '999px' if a['bar_radius'] >= 999 else f"{int(a['bar_radius'])}px"
     css = css.replace('__BAR_RADIUS__', rad)
-    css = css.replace('__DESIGN_OVERRIDES__', design_css(a))
+    css = css.replace('__DESIGN_OVERRIDES__', design_css(a) + capsule_css(a))
     hidden = set(a.get('hidden_modules') or [])
     center_items = next(items for g, _t, items in WAYBAR_MODULES if g == 'center')
     if not any(mod not in hidden for mod, _label in center_items):
@@ -614,6 +671,15 @@ def set_wm(p):
 
 def set_waybar(p):
     a = load_appearance()
+    only_launcher = bool(p) and set(p) <= {'launcher_width', 'launcher_height'}
+    if 'launcher_width' in p:
+        a['launcher_width'] = max(360, min(1600, int(p['launcher_width'])))
+    if 'launcher_height' in p:
+        a['launcher_height'] = max(320, min(1200, int(p['launcher_height'])))
+    if only_launcher:
+        # размер лаунчера не влияет на Waybar — просто сохраняем в appearance.json
+        save_appearance(a)
+        return {'ok': True}
     if 'design' in p and p['design'] in DESIGN_IDS:
         a['design'] = p['design']
     if 'accent' in p and valid_hex(str(p['accent'])):
