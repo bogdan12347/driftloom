@@ -46,7 +46,7 @@ window#waybar {
 #custom-wallpaper,
 #custom-dnd,
 #custom-weather,
-#mpris,
+#custom-music,
 #network,
 #custom-bluetooth,
 #tray,
@@ -257,13 +257,25 @@ window#waybar {
   color: #9aa3bf;
 }
 
-#mpris {
-  padding: 0 13px;
-  font-size: 12px;
+#custom-music {
+  font-family: "JetBrainsMono Nerd Font", "Symbols Nerd Font";
+  font-size: 14px;
+  padding: 0 11px;
   color: #eef3ff;
 }
-#mpris.paused {
+#custom-music.playing {
+  color: __ACCENT__;
+  border-color: rgba(255, 255, 255, 0.34);
+}
+#custom-music.paused {
   color: #aeb8d8;
+}
+#custom-music.stopped {
+  color: #9aa3bf;
+}
+#custom-music:hover {
+  background-color: rgba(255, 255, 255, 0.20);
+  color: #ffffff;
 }
 
 #network,
