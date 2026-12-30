@@ -1405,20 +1405,34 @@ gi.require_version("GLibUnix", "2.0")
 from gi.repository import Gdk, GLib, GLibUnix, Gtk, GtkLayerShell, Pango  # noqa: E402
 
 from driftwm_windows_lib import (  # noqa: E402
+    FONT,
     VISIBLE,
     app_display,
     app_icon,
     clean_text,
+    clip_text,
     compute_arrow_x,
     get_state,
+    measure,
 )
 
 FLAG = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "driftwm-win-menu.flag")
 PIDFILE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "driftwm-win-panel.pid")
 
-PANEL_WIDTH = 360
-TOP_MARGIN = 47
+MIN_PANEL_WIDTH = 260
+MAX_PANEL_WIDTH = 520
+TOP_MARGIN = 0  # панель прижата к бару (компоновщик y = exclusive zone бара)
 EDGE_MARGIN = 12
+
+ICON_FAMILY = "JetBrainsMono Nerd Font, Symbols Nerd Font"
+ICON_PX = 13
+ICON_WEIGHT = int(Pango.Weight.SEMIBOLD)
+APP_PX = 12.5
+APP_WEIGHT = int(Pango.Weight.BOLD)
+TITLE_PX = 12
+TITLE_WEIGHT = int(Pango.Weight.MEDIUM)
+ROW_PAD_X = 10  # .win-row padding 5px 10px
+ROW_GAP = 8     # Gtk.Box spacing=8
 
 CSS = b"""
 window { background-color: transparent; }
@@ -1502,7 +1516,8 @@ class Panel:
                 break
 
         arrow_x = compute_arrow_x(state)
-        left = max(EDGE_MARGIN, min(arrow_x, screen_w - PANEL_WIDTH - EDGE_MARGIN))
+
+        self._prepare_rows(screen_w, arrow_x)
 
         provider = Gtk.CssProvider()
         provider.load_from_data(CSS)
@@ -1511,7 +1526,7 @@ class Panel:
         )
 
         self._build_backdrop()
-        self._build_panel(left)
+        self._build_panel()
 
         self.backdrop.show_all()
         self.win.show_all()
@@ -1549,7 +1564,55 @@ class Panel:
         self.backdrop.connect("focus-out-event", self._on_focus_out)
         self.backdrop.connect("map-event", self._on_map)
 
-    def _build_panel(self, left):
+    def _prepare_rows(self, screen_w, arrow_x):
+        """Считает ширину панели по содержимому (растёт под заголовки/окна)."""
+        rows = []
+        for win in self.hidden:
+            raw = win.get("app_id") or ""
+            app = app_display(raw)
+            title = clean_text(win.get("title"))
+            icon = app_icon(raw)
+            base_w = (
+                ROW_PAD_X * 2
+                + measure(icon, ICON_PX, ICON_WEIGHT, ICON_FAMILY)
+                + ROW_GAP
+                + measure(app, APP_PX, APP_WEIGHT, "Inter")
+            )
+            title_w = measure(title, TITLE_PX, TITLE_WEIGHT, "Inter") if title else 0
+            natural = base_w + ((ROW_GAP + title_w) if title else 0)
+            rows.append(
+                {
+                    "raw": raw,
+                    "app": app,
+                    "title": title,
+                    "icon": icon,
+                    "base_w": base_w,
+                    "natural": natural,
+                    "id": win.get("id"),
+                    "suspended": bool(win.get("suspended")),
+                }
+            )
+
+        # Внутренняя ширина панели = содержимое + padding/border списка.
+        max_natural = max((r["natural"] for r in rows), default=MIN_PANEL_WIDTH)
+        width = int(max(MIN_PANEL_WIDTH, min(MAX_PANEL_WIDTH, max_natural + 16)))
+        max_left = max(EDGE_MARGIN, screen_w - width - EDGE_MARGIN)
+        self.left = max(EDGE_MARGIN, min(arrow_x, max_left))
+        self.panel_width = min(width, max(MIN_PANEL_WIDTH, screen_w - self.left - EDGE_MARGIN))
+
+        # Обрезаем заголовки точно под внутреннюю ширину панели.
+        inner = self.panel_width - 2 - 12  # border 1px*2 + padding 6px*2
+        for r in rows:
+            if r["title"]:
+                budget = inner - r["base_w"] - ROW_GAP
+                r["shown_title"] = clip_text(
+                    r["title"], max(0, budget), TITLE_PX, TITLE_WEIGHT, "Inter"
+                )
+            else:
+                r["shown_title"] = ""
+        self._rows_data = rows
+
+    def _build_panel(self):
         self.win = Gtk.Window()
         self._enable_rgba(self.win)
         self.win.set_resizable(False)
@@ -1560,7 +1623,7 @@ class Panel:
         GtkLayerShell.set_layer(self.win, GtkLayerShell.Layer.OVERLAY)
         GtkLayerShell.set_anchor(self.win, GtkLayerShell.Edge.TOP, True)
         GtkLayerShell.set_anchor(self.win, GtkLayerShell.Edge.LEFT, True)
-        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.LEFT, int(left))
+        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.LEFT, int(self.left))
         GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.TOP, TOP_MARGIN)
         GtkLayerShell.set_keyboard_mode(self.win, GtkLayerShell.KeyboardMode.NONE)
 
@@ -1568,39 +1631,36 @@ class Panel:
         self.listbox.get_style_context().add_class("win-panel")
         self.listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.listbox.set_activate_on_single_click(True)
-        self.listbox.set_size_request(PANEL_WIDTH, -1)
+        self.listbox.set_size_request(int(self.panel_width), -1)
         self.listbox.connect("row-activated", self._on_row_activated)
 
-        for win in self.hidden:
-            raw = win.get("app_id") or ""
-            app = app_display(raw)
-            title = clean_text(win.get("title"))
+        for data in self._rows_data:
             row = Gtk.ListBoxRow()
-            row.win_id = win.get("id")
-            row.suspended = bool(win.get("suspended"))
-            row.full_title = title
+            row.win_id = data["id"] if "id" in data else None
+            row.suspended = bool(data["suspended"]) if "suspended" in data else False
+            row.full_title = data["title"]
 
-            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=ROW_GAP)
             box.get_style_context().add_class("win-row")
 
-            icon_lbl = Gtk.Label(label=app_icon(raw))
+            icon_lbl = Gtk.Label(label=data["icon"])
             icon_lbl.get_style_context().add_class("win-icon")
             box.add(icon_lbl)
 
-            app_lbl = Gtk.Label(label=app)
+            app_lbl = Gtk.Label(label=data["app"])
             app_lbl.get_style_context().add_class("win-app")
             app_lbl.set_valign(Gtk.Align.CENTER)
             box.add(app_lbl)
 
-            if title:
-                title_lbl = Gtk.Label(label=title)
+            if data["shown_title"]:
+                title_lbl = Gtk.Label(label=data["shown_title"])
                 title_lbl.get_style_context().add_class("win-title")
                 title_lbl.set_ellipsize(Pango.EllipsizeMode.END)
                 title_lbl.set_hexpand(True)
                 title_lbl.set_xalign(0.0)
                 title_lbl.set_valign(Gtk.Align.CENTER)
-                title_lbl.set_max_width_chars(24)
-                title_lbl.set_tooltip_text(title)
+                if data["title"] != data["shown_title"]:
+                    title_lbl.set_tooltip_text(data["title"])
                 box.add(title_lbl)
 
             row.add(box)
