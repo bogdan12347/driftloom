@@ -95,7 +95,7 @@ if [ "$WITH_PACKAGES" -eq 1 ]; then
     grim slurp wl-clipboard cliphist
     playerctl brightnessctl networkmanager wireplumber pipewire pipewire-pulse pipewire-alsa
     polkit-gnome bluez bluez-utils zenity mpv
-    python-gobject webkit2gtk-4.1 edid-decode libdrm
+    python-gobject gtk-layer-shell webkit2gtk-4.1 edid-decode libdrm
     # шрифты, иконки, утилиты
     ttf-jetbrains-mono-nerd inter-font adwaita-fonts adwaita-icon-theme
     jq librsvg libnotify curl
@@ -1007,59 +1007,318 @@ EOF_WAYBAR_BOOKMARK
 
 write_file "${DEST}/waybar/scripts/driftwm-windows.sh" 755 <<'EOF_WAYBAR_WINDOWS'
 #!/usr/bin/env bash
-# driftwm-windows.sh — Waybar: слот открытого окна driftwm.
-# $1 = 1..4: слот 1 — активное окно (app + заголовок), 2..4 — остальные окна.
-# Печатает JSON-строки непрерывно через `driftwm msg --json subscribe`.
+# driftwm-windows.sh — обёртка для Waybar: запускает Python-модуль окон driftloom.
 set -u
-slot="${1:-1}"
-
-if ! driftwm msg --json state >/dev/null 2>&1; then
-  jq -nc '{text: "", tooltip: "", class: "empty"}'
-  exit 0
-fi
-
-driftwm msg --json subscribe 2>/dev/null | jq -c --unbuffered --argjson n "$slot" '
-  def appicon:
-    if . == null then "󰣆"
-    elif . == "kitty" then "󰄛"
-    elif . == "foot" then "󰞷"
-    elif . == "firefox" or . == "librewolf" then "󰈹"
-    elif . == "chromium" or . == "google-chrome" then "󰊯"
-    elif . == "fuzzel" then "󰀵"
-    elif . == "org.gnome.Nautilus" then "󰉋"
-    elif . == "mpv" then "󰕧"
-    elif . == "swaync" then "󰂚"
-    else "󰣆" end;
-  def clip($s; $w): if ($s | length) > $w then ($s[0:$w - 1] + "…") else $s end;
-  .State as $s
-  | ($s.windows // []) as $w
-  | ($w[$n - 1]) as $win
-  | if $win == null then
-      {text: "", tooltip: "", class: "empty"}
-    else
-      ($win.app_id // "") as $raw_app
-      | (if $raw_app == "" then "window" else $raw_app end) as $app
-      | ($win.title // "") as $title
-      | (if $win.suspended then "󰏤 " else "" end) as $susp
-      | {
-          text: (
-            if $n == 1 then
-              $susp + ($app | appicon) + "  " + $app + "  ·  " + clip($title; 34)
-            else
-              $susp + ($app | appicon) + "  " + $app
-            end
-          ),
-          tooltip: (
-            (if $n == 1 then "Активное окно\n" else "Окно\n" end)
-            + "Приложение: \($app)\n"
-            + (if $title != "" then "Заголовок: \($title)\n" else "" end)
-            + (if $win.suspended then "Свёрнуто в stand-in — клик запустит приложение\n" else "" end)
-            + "ID: \($win.id)\nЛКМ — перейти к окну · ПКМ — закрыть · СКМ — свернуть в stand-in"
-          ),
-          class: (if $n == 1 and $win.is_focused then "focused" else "other" end)
-        }
-    end'
+DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+exec python3 "$DIR/driftwm-windows.py" "$@"
 EOF_WAYBAR_WINDOWS
+
+write_file "${DEST}/waybar/scripts/driftwm-windows.py" 755 <<'EOF_WAYBAR_WINDOWS_PY'
+#!/usr/bin/env python3
+# driftwm-windows.py — Waybar: слот открытого окна driftwm.
+# $1 = 1..3: слот 1 — активное окно (app + заголовок), 2..3 — остальные окна.
+# Печатает JSON-строки непрерывно через `driftwm msg --json subscribe`.
+import json
+import subprocess
+import sys
+
+from driftwm_windows_lib import get_state, slot_payload
+
+
+def emit(obj):
+    print(json.dumps(obj, ensure_ascii=False, separators=(",", ":")), flush=True)
+
+
+def main():
+    slot = int(sys.argv[1]) if len(sys.argv) > 1 else 1
+
+    state = get_state()
+    if state is None:
+        emit({"text": "", "tooltip": "", "class": "empty"})
+        return
+
+    last = None
+
+    def handle(st):
+        nonlocal last
+        wins = (st or {}).get("windows") or []
+        win = wins[slot - 1] if 0 <= slot - 1 < len(wins) else None
+        payload = slot_payload(slot, win)
+        line = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        if line != last:
+            print(line, flush=True)
+            last = line
+
+    handle(state)
+
+    try:
+        proc = subprocess.Popen(
+            ["driftwm", "msg", "--json", "subscribe"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            bufsize=1,
+        )
+    except Exception:
+        return
+
+    decoder = json.JSONDecoder()
+    buf = ""
+    try:
+        while True:
+            chunk = proc.stdout.read(4096)
+            if not chunk:
+                break
+            buf += chunk
+            while True:
+                buf = buf.lstrip()
+                if not buf:
+                    break
+                try:
+                    data, end = decoder.raw_decode(buf)
+                except json.JSONDecodeError:
+                    break
+                buf = buf[end:]
+                st = (data.get("Ok") or {}).get("State")
+                if st is not None:
+                    handle(st)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+
+
+if __name__ == "__main__":
+    main()
+EOF_WAYBAR_WINDOWS_PY
+
+write_file "${DEST}/waybar/scripts/driftwm_windows_lib.py" 644 <<'EOF_WAYBAR_WINDOWS_LIB'
+#!/usr/bin/env python3
+# driftwm_windows_lib.py — общие функции оконных модулей панели driftloom.
+# Используется driftwm-windows.py (капсулы окон) и driftwm-win-panel.py
+# (выпадающая панель невместившихся окон).
+import functools
+import json
+import os
+import subprocess
+
+import cairo
+import gi
+
+gi.require_version("Pango", "1.0")
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import Pango, PangoCairo  # noqa: E402
+
+VISIBLE = max(1, int(os.environ.get("DRIFTWM_WAYBAR_VISIBLE", "3") or "3"))
+
+FONT = "Inter, JetBrainsMono Nerd Font, Symbols Nerd Font"
+MONO = "JetBrainsMono Nerd Font"
+
+# Максимальная ширина текста (без padding/border) в пикселях:
+# win-1 <= 245 px (245 - 28 - 2), win-2/3 <= 95 px (95 - 22 - 2).
+# Это гарантирует, что левый блок из 3 окон + стрелка + статистики
+# никогда не наезжает на центральную капсулу навигации.
+WIN1_MAX_TEXT = 215
+WIN23_MAX_TEXT = 71
+
+APP_ICONS = {
+    "kitty": "󰄛",
+    "foot": "󰞷",
+    "firefox": "󰈹",
+    "librewolf": "󰈹",
+    "chromium": "󰊯",
+    "google-chrome": "󰊯",
+    "fuzzel": "󰀵",
+    "org.gnome.Nautilus": "󰉋",
+    "mpv": "󰕧",
+    "swaync": "󰂚",
+}
+
+APP_NAMES = {
+    "org.telegram.desktop": "Telegram",
+    "org.gnome.Nautilus": "Файлы",
+    "google-chrome": "Chrome",
+    "chromium": "Chromium",
+    "librewolf": "LibreWolf",
+    "org.gnome.Terminal": "Терминал",
+    "org.kde.dolphin": "Dolphin",
+    "org.kde.konsole": "Konsole",
+}
+
+# Хвостовой сдвиг: компенсирует округление/антиалиасинг GTK-лейблов Waybar.
+ARROW_X_OFFSET = 3
+
+_surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1)
+_cr = cairo.Context(_surface)
+_layout = PangoCairo.create_layout(_cr)
+
+
+@functools.lru_cache(maxsize=1024)
+def measure(text, px=12.5, weight=int(Pango.Weight.SEMIBOLD), family=FONT):
+    """Ширина текста в пикселях так же, как её рисует Pango/Waybar."""
+    fd = Pango.FontDescription()
+    fd.set_family(family)
+    fd.set_absolute_size(px * Pango.SCALE)
+    fd.set_weight(Pango.Weight(weight))
+    _layout.set_font_description(fd)
+    _layout.set_text(text, -1)
+    return _layout.get_pixel_extents()[1].width
+
+
+def clip_text(text, max_px, px=12.5, weight=int(Pango.Weight.SEMIBOLD), family=FONT):
+    """Обрезает текст по пиксельной ширине, добавляя «…» если не помещается."""
+    if max_px <= 0:
+        return ""
+    if measure(text, px, weight, family) <= max_px:
+        return text
+    ell = "…"
+    ell_w = measure(ell, px, weight, family)
+    if max_px < ell_w:
+        return ""
+    lo, hi = 0, len(text)
+    best = ""
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        cand = text[:mid].rstrip() + ell
+        if measure(cand, px, weight, family) <= max_px:
+            best = cand
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best
+
+
+def fit_after_prefix(prefix, value, max_px, px=12.5, weight=int(Pango.Weight.SEMIBOLD), family=FONT):
+    """Собирает prefix + value, обрезая value по «…», чтобы всё уложилось в max_px."""
+    if not value:
+        return prefix
+    full = prefix + value
+    if measure(full, px, weight, family) <= max_px:
+        return full
+    if max_px <= 0:
+        return prefix
+    ell = "…"
+    lo, hi = 0, len(value)
+    best = ""
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        cand = prefix + value[:mid].rstrip() + ell
+        if measure(cand, px, weight, family) <= max_px:
+            best = cand
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best or prefix
+
+
+def clean_text(value):
+    return " ".join((value or "").split())
+
+
+def app_display(app_id):
+    raw = (app_id or "").strip()
+    if not raw:
+        return "window"
+    if raw in APP_NAMES:
+        return APP_NAMES[raw]
+    return raw
+
+
+def app_icon(app_id):
+    return APP_ICONS.get((app_id or "").strip(), "󰣆")
+
+
+def get_state():
+    """Возвращает состояние driftwm (State) или None."""
+    try:
+        out = subprocess.check_output(
+            ["driftwm", "msg", "--json", "state"],
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+            text=True,
+        )
+        data = json.loads(out)
+    except Exception:
+        return None
+    return (data.get("Ok") or {}).get("State")
+
+
+def slot_payload(slot, win):
+    """JSON-объект текста/подсказки/класса для слота окна Waybar."""
+    if not win:
+        return {"text": "", "tooltip": "", "class": "empty"}
+
+    raw_app = win.get("app_id") or ""
+    app = app_display(raw_app)
+    icon = app_icon(raw_app)
+    title = clean_text(win.get("title"))
+    susp = "󰏤 " if win.get("suspended") else ""
+
+    if slot == 1:
+        prefix = f"{susp}{icon}  {app}"
+        if title:
+            text = fit_after_prefix(prefix + "  ·  ", title, WIN1_MAX_TEXT, 12.5)
+        else:
+            text = prefix
+        if measure(text, 12.5) > WIN1_MAX_TEXT:
+            text = clip_text(text, WIN1_MAX_TEXT, 12.5)
+        cls = "focused" if win.get("is_focused") else "other"
+    else:
+        text = fit_after_prefix(f"{susp}{icon}  ", app, WIN23_MAX_TEXT, 11.5)
+        cls = "other"
+
+    tooltip_lines = [
+        "Активное окно" if slot == 1 else "Окно",
+        f"Приложение: {raw_app or 'window'}",
+    ]
+    if title:
+        tooltip_lines.append(f"Заголовок: {title}")
+    if win.get("suspended"):
+        tooltip_lines.append("Свёрнуто в stand-in — клик запустит приложение")
+    tooltip_lines.append(f"ID: {win.get('id')}")
+    tooltip_lines.append("ЛКМ — перейти к окну · ПКМ — закрыть · СКМ — свернуть в stand-in")
+
+    return {
+        "text": text,
+        "tooltip": "\n".join(tooltip_lines),
+        "class": cls,
+    }
+
+
+def _capsule_width(text, px, weight, pad, family=FONT):
+    return int(measure(text, px, weight, family) + pad * 2 + 2)
+
+
+def compute_arrow_x(state):
+    """X-координата (пиксели) левого края капсулы-стрелки «›» на панели."""
+    wins = (state or {}).get("windows") or []
+    texts = []
+    if len(wins) > 0:
+        texts.append(slot_payload(1, wins[0]).get("text", ""))
+    if len(wins) > 1:
+        texts.append(slot_payload(2, wins[1]).get("text", ""))
+    if len(wins) > 2:
+        texts.append(slot_payload(3, wins[2]).get("text", ""))
+
+    # margin-left бара (12) + margin-left капсулы (3)
+    x = 15
+    # launcher: ✦, Inter 14px 600, padding 0 11px
+    x += _capsule_width("✦", 14, int(Pango.Weight.SEMIBOLD), 11)
+    x += 8  # margin-right 3 + spacing 2 + margin-left 3
+
+    # win-1: Inter 12.5px 600, padding 0 14px
+    x += _capsule_width(texts[0] if len(texts) > 0 else "", 12.5, int(Pango.Weight.SEMIBOLD), 14)
+    x += 8
+    # win-2, win-3: Inter 11.5px 600, padding 0 11px
+    x += _capsule_width(texts[1] if len(texts) > 1 else "", 11.5, int(Pango.Weight.SEMIBOLD), 11)
+    x += 8
+    x += _capsule_width(texts[2] if len(texts) > 2 else "", 11.5, int(Pango.Weight.SEMIBOLD), 11)
+    x += 8
+    return int(round(x)) + ARROW_X_OFFSET
+EOF_WAYBAR_WINDOWS_LIB
 
 write_file "${DEST}/waybar/scripts/driftwm-win-more.sh" 755 <<'EOF_WAYBAR_WINMORE'
 #!/usr/bin/env bash
@@ -1103,67 +1362,346 @@ EOF_WAYBAR_WINMORE
 
 write_file "${DEST}/waybar/scripts/driftwm-win-menu.sh" 755 <<'EOF_WAYBAR_WINMENU'
 #!/usr/bin/env bash
-# driftwm-win-menu.sh — меню окон, не поместившихся в панель (fuzzel).
-# Вызывается кликом по стрелке «›» (custom/win-more). Выбор окна:
-# фокус, а для свёрнутого в stand-in — relaunch.
+# driftwm-win-menu.sh — клик по стрелке «›»: открывает/закрывает выпадающую
+# панель под капсулой с окнами, не поместившимися в панель Waybar.
 set -u
-VISIBLE="${DRIFTWM_WAYBAR_VISIBLE:-3}"
 FLAG="${XDG_RUNTIME_DIR:-/tmp}/driftwm-win-menu.flag"
-FUZZEL="${HOME}/.local/bin/driftwm-fuzzel"
-[ -x "$FUZZEL" ] || FUZZEL="fuzzel"
+PIDFILE="${XDG_RUNTIME_DIR:-/tmp}/driftwm-win-panel.pid"
+DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
-state="$(driftwm msg --json state 2>/dev/null)" || exit 0
-
-mapfile -t rows < <(printf '%s\n' "$state" | jq -r --argjson vis "$VISIBLE" '
-  def appicon:
-    if . == null then "󰣆"
-    elif . == "kitty" then "󰄛"
-    elif . == "foot" then "󰞷"
-    elif . == "firefox" or . == "librewolf" then "󰈹"
-    elif . == "chromium" or . == "google-chrome" then "󰊯"
-    elif . == "fuzzel" then "󰀵"
-    elif . == "org.gnome.Nautilus" then "󰉋"
-    elif . == "mpv" then "󰕧"
-    elif . == "swaync" then "󰂚"
-    else "󰣆" end;
-  def clip($s; $w): if ($s | length) > $w then ($s[0:$w - 1] + "…") else $s end;
-  (.Ok.State.windows // [])[$vis:] | .[]
-  | . as $w
-  | ($w.app_id // "") as $raw
-  | (if $raw == "" then "window" else $raw end) as $app
-  | (($w.title // "") | gsub("[\n\t]+"; " ")) as $title
-  | "\($w.id)\t\(if $w.suspended then "󰏤 " else "" end)\($app | appicon)  \($app)\(if $title != "" then "  ·  " + clip($title; 46) else "" end)"')
-
-[ "${#rows[@]}" -gt 0 ] || exit 0
-
-ids=()
-labels=()
-for row in "${rows[@]}"; do
-  ids+=("${row%%$'\t'*}")
-  labels+=("${row#*$'\t'}")
-done
+if [ -f "$FLAG" ]; then
+  if [ -f "$PIDFILE" ]; then
+    kill "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null || true
+  fi
+  rm -f "$FLAG" "$PIDFILE"
+  exit 0
+fi
 
 touch "$FLAG"
-trap 'rm -f "$FLAG"' EXIT INT TERM
-
-chosen="$(printf '%s\n' "${labels[@]}" | "$FUZZEL" --dmenu --prompt="Ещё окна  " \
-  --placeholder="Выбрать окно…" --width 64 --lines $(( ${#labels[@]} + 1 )) 2>/dev/null || true)"
-[ -z "$chosen" ] && exit 0
-
-id=""
-for i in "${!labels[@]}"; do
-  if [ "${labels[$i]}" = "$chosen" ]; then id="${ids[$i]}"; break; fi
-done
-[ -n "$id" ] || exit 0
-
-susp="$(printf '%s\n' "$state" | jq -r --argjson id "$id" \
-  '(.Ok.State.windows // [])[] | select(.id == $id) | .suspended' | head -1)"
-if [ "$susp" = true ]; then
-  driftwm msg relaunch --id "$id" >/dev/null 2>&1 || true
-else
-  driftwm msg focus --id "$id" >/dev/null 2>&1 || true
-fi
+python3 "$DIR/driftwm-win-panel.py"
+rc=$?
+rm -f "$FLAG" "$PIDFILE"
+exit $rc
 EOF_WAYBAR_WINMENU
+
+write_file "${DEST}/waybar/scripts/driftwm-win-panel.py" 755 <<'EOF_WAYBAR_WINPANEL'
+#!/usr/bin/env python3
+# driftwm-win-panel.py — маленькая выпадающая панель под капсулой-стрелкой «›».
+# Показывает окна, не поместившиеся в основные капсулы панели Waybar:
+# клик по окну — фокус (или relaunch для свёрнутого stand-in),
+# стрелки/Enter — выбор с клавиатуры, Esc или клик вне панели — закрыть.
+import os
+import signal
+import subprocess
+import sys
+
+import cairo
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GtkLayerShell", "0.1")
+gi.require_version("GLibUnix", "2.0")
+from gi.repository import Gdk, GLib, GLibUnix, Gtk, GtkLayerShell, Pango  # noqa: E402
+
+from driftwm_windows_lib import (  # noqa: E402
+    VISIBLE,
+    app_display,
+    app_icon,
+    clean_text,
+    compute_arrow_x,
+    get_state,
+)
+
+FLAG = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "driftwm-win-menu.flag")
+PIDFILE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "driftwm-win-panel.pid")
+
+PANEL_WIDTH = 360
+TOP_MARGIN = 47
+EDGE_MARGIN = 12
+
+CSS = b"""
+window { background-color: transparent; }
+.win-panel {
+  background-color: rgba(18, 20, 36, 0.95);
+  background-image: linear-gradient(180deg,
+      rgba(255, 255, 255, 0.26) 0%,
+      rgba(255, 255, 255, 0.09) 38%,
+      rgba(255, 255, 255, 0.02) 60%,
+      rgba(120, 160, 255, 0.12) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  border-radius: 20px;
+  padding: 6px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+.win-panel row {
+  border-radius: 13px;
+  min-height: 34px;
+  padding: 0;
+}
+.win-panel row:hover { background-color: rgba(255, 255, 255, 0.12); }
+.win-panel row:selected { background-color: rgba(166, 227, 161, 0.28); }
+.win-row { padding: 5px 10px; }
+.win-icon {
+  font-family: "JetBrainsMono Nerd Font", "Symbols Nerd Font";
+  font-size: 13px;
+  color: #f2f4ff;
+}
+.win-app {
+  font-family: "Inter";
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #ffffff;
+}
+.win-title {
+  font-family: "Inter";
+  font-size: 12px;
+  font-weight: 500;
+  color: #b7c0dd;
+}
+"""
+
+
+def cleanup_files():
+    for path in (FLAG, PIDFILE):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+class Panel:
+    def __init__(self):
+        self.closing = False
+        self.ready = False
+        state = get_state()
+        if not state:
+            cleanup_files()
+            raise SystemExit(0)
+
+        windows = state.get("windows") or []
+        self.hidden = windows[VISIBLE:]
+        if not self.hidden:
+            cleanup_files()
+            raise SystemExit(0)
+
+        try:
+            with open(PIDFILE, "w") as fh:
+                fh.write(str(os.getpid()))
+        except OSError:
+            pass
+        try:
+            open(FLAG, "a").close()
+        except OSError:
+            pass
+
+        screen_w = 1920
+        for out in state.get("outputs") or []:
+            if out.get("active") and out.get("size"):
+                screen_w = int(out["size"][0])
+                break
+
+        arrow_x = compute_arrow_x(state)
+        left = max(EDGE_MARGIN, min(arrow_x, screen_w - PANEL_WIDTH - EDGE_MARGIN))
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+
+        self._build_backdrop()
+        self._build_panel(left)
+
+        self.backdrop.show_all()
+        self.win.show_all()
+        GLib.idle_add(self._select_first)
+
+        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self._on_signal)
+        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, self._on_signal)
+
+    def _enable_rgba(self, window):
+        window.set_decorated(False)
+        window.set_app_paintable(True)
+        screen = window.get_screen()
+        visual = screen.get_rgba_visual()
+        if visual is not None:
+            window.set_visual(visual)
+
+    def _build_backdrop(self):
+        self.backdrop = Gtk.Window()
+        self._enable_rgba(self.backdrop)
+        GtkLayerShell.init_for_window(self.backdrop)
+        GtkLayerShell.set_namespace(self.backdrop, "driftwm-win-panel-backdrop")
+        GtkLayerShell.set_layer(self.backdrop, GtkLayerShell.Layer.OVERLAY)
+        for edge in (
+            GtkLayerShell.Edge.TOP,
+            GtkLayerShell.Edge.BOTTOM,
+            GtkLayerShell.Edge.LEFT,
+            GtkLayerShell.Edge.RIGHT,
+        ):
+            GtkLayerShell.set_anchor(self.backdrop, edge, True)
+        GtkLayerShell.set_keyboard_mode(self.backdrop, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+
+        self.backdrop.connect("draw", self._draw_transparent)
+        self.backdrop.connect("button-press-event", self._on_backdrop_click)
+        self.backdrop.connect("key-press-event", self._on_key)
+        self.backdrop.connect("focus-out-event", self._on_focus_out)
+        self.backdrop.connect("map-event", self._on_map)
+
+    def _build_panel(self, left):
+        self.win = Gtk.Window()
+        self._enable_rgba(self.win)
+        self.win.set_resizable(False)
+        self.win.set_skip_taskbar_hint(True)
+        self.win.set_skip_pager_hint(True)
+        GtkLayerShell.init_for_window(self.win)
+        GtkLayerShell.set_namespace(self.win, "driftwm-win-panel")
+        GtkLayerShell.set_layer(self.win, GtkLayerShell.Layer.OVERLAY)
+        GtkLayerShell.set_anchor(self.win, GtkLayerShell.Edge.TOP, True)
+        GtkLayerShell.set_anchor(self.win, GtkLayerShell.Edge.LEFT, True)
+        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.LEFT, int(left))
+        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.TOP, TOP_MARGIN)
+        GtkLayerShell.set_keyboard_mode(self.win, GtkLayerShell.KeyboardMode.NONE)
+
+        self.listbox = Gtk.ListBox()
+        self.listbox.get_style_context().add_class("win-panel")
+        self.listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.listbox.set_activate_on_single_click(True)
+        self.listbox.set_size_request(PANEL_WIDTH, -1)
+        self.listbox.connect("row-activated", self._on_row_activated)
+
+        for win in self.hidden:
+            raw = win.get("app_id") or ""
+            app = app_display(raw)
+            title = clean_text(win.get("title"))
+            row = Gtk.ListBoxRow()
+            row.win_id = win.get("id")
+            row.suspended = bool(win.get("suspended"))
+            row.full_title = title
+
+            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            box.get_style_context().add_class("win-row")
+
+            icon_lbl = Gtk.Label(label=app_icon(raw))
+            icon_lbl.get_style_context().add_class("win-icon")
+            box.add(icon_lbl)
+
+            app_lbl = Gtk.Label(label=app)
+            app_lbl.get_style_context().add_class("win-app")
+            app_lbl.set_valign(Gtk.Align.CENTER)
+            box.add(app_lbl)
+
+            if title:
+                title_lbl = Gtk.Label(label=title)
+                title_lbl.get_style_context().add_class("win-title")
+                title_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                title_lbl.set_hexpand(True)
+                title_lbl.set_xalign(0.0)
+                title_lbl.set_valign(Gtk.Align.CENTER)
+                title_lbl.set_max_width_chars(24)
+                title_lbl.set_tooltip_text(title)
+                box.add(title_lbl)
+
+            row.add(box)
+            self.listbox.add(row)
+
+        self.win.add(self.listbox)
+
+    @staticmethod
+    def _draw_transparent(_widget, cr):
+        cr.set_source_rgba(0, 0, 0, 0)
+        cr.set_operator(cairo.OPERATOR_SOURCE)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        return False
+
+    def _select_first(self):
+        rows = self.listbox.get_children()
+        if rows:
+            self.listbox.select_row(rows[0])
+        return False
+
+    def _on_map(self, *_args):
+        self.ready = True
+        return False
+
+    def _on_signal(self, *_args):
+        self.close()
+        return GLib.SOURCE_REMOVE
+
+    def _on_backdrop_click(self, *_args):
+        self.close()
+        return True
+
+    def _on_focus_out(self, *_args):
+        if self.ready and not self.closing:
+            self.close()
+        return False
+
+    def _move_selection(self, delta):
+        rows = self.listbox.get_children()
+        if not rows:
+            return
+        current = self.listbox.get_selected_row()
+        idx = rows.index(current) if current in rows else 0
+        idx = max(0, min(len(rows) - 1, idx + delta))
+        self.listbox.select_row(rows[idx])
+
+    def _on_key(self, _widget, event):
+        kv = event.keyval
+        if kv == Gdk.KEY_Escape:
+            self.close()
+            return True
+        if kv in (Gdk.KEY_Down, Gdk.KEY_j):
+            self._move_selection(1)
+            return True
+        if kv in (Gdk.KEY_Up, Gdk.KEY_k):
+            self._move_selection(-1)
+            return True
+        if kv in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
+            row = self.listbox.get_selected_row()
+            if row is None:
+                rows = self.listbox.get_children()
+                row = rows[0] if rows else None
+            if row is not None:
+                self._activate_row(row)
+            return True
+        return False
+
+    def _on_row_activated(self, _listbox, row):
+        self._activate_row(row)
+
+    def _activate_row(self, row):
+        wid = getattr(row, "win_id", None)
+        if wid is not None:
+            if getattr(row, "suspended", False):
+                subprocess.Popen(["driftwm", "msg", "relaunch", "--id", str(wid)])
+            else:
+                subprocess.Popen(["driftwm", "msg", "focus", "--id", str(wid)])
+        self.close()
+
+    def close(self):
+        if self.closing:
+            return
+        self.closing = True
+        cleanup_files()
+        try:
+            self.win.hide()
+            self.backdrop.hide()
+        except Exception:
+            pass
+        Gtk.main_quit()
+
+    def run(self):
+        Gtk.main()
+
+
+if __name__ == "__main__":
+    panel = Panel()
+    panel.run()
+    cleanup_files()
+EOF_WAYBAR_WINPANEL
 
 write_file "${DEST}/waybar/scripts/driftwm-win-action.sh" 755 <<'EOF_WAYBAR_WINACTION'
 #!/usr/bin/env bash
