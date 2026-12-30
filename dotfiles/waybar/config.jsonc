@@ -22,8 +22,8 @@
   "custom/launcher": {
     "format": "✦",
     "tooltip": true,
-    "tooltip-format": "Spotlight (fuzzel) · Super+Space",
-    "on-click": "$HOME/.local/bin/driftwm-fuzzel"
+    "tooltip-format": "Лаунчер · Super+Space",
+    "on-click": "$HOME/.local/bin/driftwm-launcher"
   },
 
   // Слот 1 — активное окно (app + заголовок), слоты 2–3 — ещё два окна;

@@ -2,8 +2,9 @@
 
 Оформление рабочего окружения для Wayland-композитора **driftwm** (бесконечный холст,
 Arch Linux) в стиле Liquid Glass: плавающая верхняя панель Waybar из стеклянных капсул,
-Spotlight-лаунчер fuzzel, уведомления swaync, терминал kitty, обои (картинка или живое
-видео) и полноценное приложение настроек.
+свой Spotlight-лаунчер `driftwm-launcher` (поиск сверху, программы слева, категории
+справа), уведомления swaync, терминал kitty, обои (картинка или живое видео) и
+полноценное приложение настроек.
 
 ![Рабочий стол](screenshots/desktop-liquid-glass-1920x1080.png)
 
@@ -17,7 +18,17 @@ Spotlight-лаунчер fuzzel, уведомления swaync, терминал
 
 ## Возможности
 
-- **Верхняя панель Liquid Glass** (Waybar): слева — ✦ Spotlight, слот активного окна
+- **Свой лаунчер `driftwm-launcher`** (Python + GTK3 + gtk-layer-shell): компактная
+  вертикальная панель в стиле жидкого стекла — нейтральная полупрозрачная база без
+  градиентов и синевы, глянцевый блик сверху, тонкая светлая кромка. Сверху — строка
+  поиска (нечёткий поиск по названию, описанию и ключевым словам), в центре —
+  вертикальный список программ с иконками, внизу — панель вкладок-категорий
+  (Все, Разработка, Графика, Интернет, Игры, Медиа, Офис, Система, Настройки,
+  Утилиты, Другое). Открывается по `Super+Space` / `Super+D` или кликом по ✦ в панели.
+  Клавиатура: печатайте сразу, `↑↓` — выбор, `Enter` — запустить, `Tab`/`Shift+Tab` —
+  вкладки, `Esc` — закрыть; мышь тоже работает. fuzzel остался только для dmenu-меню
+  (Wi-Fi, Bluetooth, обои, настройки).
+- **Верхняя панель Liquid Glass** (Waybar): слева — ✦ лаунчер, слот активного окна
   (приложение + заголовок с ограничением ширины), ещё два открытых окна, стрелка «›»
   (поворачивается в «‹», когда открыта панель): вплотную под капсулой открывается
   выпадающая панель с окнами, не влезшими в панель (ширина по заголовкам, высота по числу окон),
@@ -36,7 +47,7 @@ Spotlight-лаунчер fuzzel, уведомления swaync, терминал
   (разрешение и частота из EDID монитора, свой режим с любыми разрешением/частотой
   и масштабом)**, Wi-Fi,
   Bluetooth, звук, уведомления, клавиатура, система.
-- **Liquid Glass**: waybar, swaync, fuzzel, kitty, окна driftwm (скругления 22 px,
+- **Liquid Glass**: waybar, swaync, driftwm-launcher, fuzzel (меню), kitty, окна driftwm (скругления 22 px,
   blur, полупрозрачность, глянцевые кромки).
 - **Не конфликтует с KDE/Plasma**: можно держать оба окружения в одной системе,
   темы не перетекают ни в одну сторону (подробности ниже).
@@ -64,7 +75,7 @@ bash setup_drift.sh
    brightnessctl networkmanager wireplumber pipewire pipewire-pulse polkit-gnome bluez
    bluez-utils zenity mpv python-gobject webkit2gtk-4.1 edid-decode libdrm
    ttf-jetbrains-mono-nerd inter-font adwaita-fonts adwaita-icon-theme jq librsvg
-   libnotify curl base-devel git rust cargo pkgconf meson ninja libdisplay-info libinput
+   libnotify curl base-devel git rust pkgconf meson ninja libdisplay-info libinput
    libxkbcommon seatd mesa wayland wayland-protocols`);
 2. ставит из AUR `driftwm` и `mpvpaper` (через `paru`/`yay`, иначе `git clone` AUR +
    `makepkg -si`);
@@ -100,7 +111,7 @@ driftwm сам запустит панель, уведомления и обои
 
 | Клавиши | Действие |
 | --- | --- |
-| `Super+Space`, `Super+D` | Spotlight (fuzzel в конфиге driftwm) |
+| `Super+Space`, `Super+D` | Лаунчер `driftwm-launcher` (поиск, категории, программы) |
 | `Super+Return` | kitty |
 | `Super+W` / `Super+Shift+W` | Overview `zoom-to-fit` / кластер активного окна |
 | `Super+A` / `Super+C` / `Super+X` | домой (0,0) / центрировать окно / окно под курсором |
@@ -123,7 +134,7 @@ driftwm сам запустит панель, уведомления и обои
 - Что можно настроить: акцентный цвет, обои (картинка/видео/галерея),
   скругление и прозрачность окон, blur, скорость анимаций, фокус за курсором, прилипание,
   прозрачность/скругление/высота панели; **экран: разрешение, частота обновления (Гц) и
-  масштаб** (режимы берутся из EDID через `edid-decode`, плюс блок «Свой режим» для
+  масштаб** (режимы берутся из EDID через `edid-decode`, если он установлен, плюс блок «Свой режим» для
   любой частоты и масштаба, применяются сразу); Wi-Fi,
   Bluetooth, звук, уведомления, раскладка клавиатуры, сведения о системе.
 - Акцент и панель хранятся в `~/.config/driftwm-shell/appearance.json`; `style.css`
@@ -156,7 +167,7 @@ dotfiles/
   waybar/{config.jsonc, style.css, style.template.css, scripts/}
   driftwm-shell/{fuzzel.ini, kitty/kitty.conf}
   swaync/{config.json, style.css}
-  bin/driftwm-{wifi,bluetooth,wallpaper,settings,screenshot,fuzzel,settings-app}
+  bin/driftwm-{launcher, wifi,bluetooth,wallpaper,settings,screenshot,fuzzel,settings-app}
   settings-app/{app.py, index.html, style.css, app.js}
   applications/driftwm-settings.desktop
   xdg-desktop-portal/driftwm-portals.conf
