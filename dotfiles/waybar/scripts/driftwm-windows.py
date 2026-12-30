@@ -6,7 +6,12 @@ import json
 import subprocess
 import sys
 
-from driftwm_windows_lib import get_state, slot_payload
+from driftwm_windows_lib import (
+    get_state,
+    slot_payload,
+    visible_window_slots,
+    window_index_for_slot,
+)
 
 
 def emit(obj):
@@ -26,7 +31,8 @@ def main():
     def handle(st):
         nonlocal last
         wins = (st or {}).get("windows") or []
-        win = wins[slot - 1] if 0 <= slot - 1 < len(wins) else None
+        idx = window_index_for_slot(slot)
+        win = wins[idx] if idx is not None and 0 <= idx < len(wins) else None
         payload = slot_payload(slot, win)
         line = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         if line != last:

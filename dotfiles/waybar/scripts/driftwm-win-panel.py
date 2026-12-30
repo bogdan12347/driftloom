@@ -19,7 +19,6 @@ from gi.repository import Gdk, GLib, GLibUnix, Gtk, GtkLayerShell, Pango  # noqa
 
 from driftwm_windows_lib import (  # noqa: E402
     FONT,
-    VISIBLE,
     app_display,
     app_icon,
     clean_text,
@@ -27,6 +26,8 @@ from driftwm_windows_lib import (  # noqa: E402
     compute_arrow_x,
     get_state,
     measure,
+    panel_tokens,
+    visible_slot_count,
 )
 
 FLAG = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "driftwm-win-menu.flag")
@@ -47,45 +48,44 @@ TITLE_WEIGHT = int(Pango.Weight.MEDIUM)
 ROW_PAD_X = 10  # .win-row padding 5px 10px
 ROW_GAP = 8     # Gtk.Box spacing=8
 
-CSS = b"""
-window { background-color: transparent; }
-.win-panel {
-  background-color: rgba(18, 20, 36, 0.95);
-  background-image: linear-gradient(180deg,
-      rgba(255, 255, 255, 0.26) 0%,
-      rgba(255, 255, 255, 0.09) 38%,
-      rgba(255, 255, 255, 0.02) 60%,
-      rgba(120, 160, 255, 0.12) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.26);
-  border-radius: 20px;
+def build_css():
+    t = panel_tokens()
+    row_radius = max(0, int(t["panel_radius"]) - 8) if t["panel_radius"] else 0
+    return f"""
+window {{ background-color: transparent; }}
+.win-panel {{
+  background-color: {t['panel_bg']};
+  background-image: {t['panel_image']};
+  border: {t['panel_border']};
+  border-radius: {t['panel_radius']}px;
   padding: 6px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
-}
-.win-panel row {
-  border-radius: 13px;
+  box-shadow: {t['panel_shadow']};
+}}
+.win-panel row {{
+  border-radius: {row_radius}px;
   min-height: 34px;
   padding: 0;
-}
-.win-panel row:hover { background-color: rgba(255, 255, 255, 0.12); }
-.win-panel row:selected { background-color: rgba(166, 227, 161, 0.28); }
-.win-row { padding: 5px 10px; }
-.win-icon {
+}}
+.win-panel row:hover {{ background-color: {t['hover_bg']}; }}
+.win-panel row:selected {{ background-color: {t['selected_bg']}; }}
+.win-row {{ padding: 5px 10px; }}
+.win-icon {{
   font-family: "JetBrainsMono Nerd Font", "Symbols Nerd Font";
   font-size: 13px;
-  color: #f2f4ff;
-}
-.win-app {
+  color: {t['text']};
+}}
+.win-app {{
   font-family: "Inter";
   font-size: 12.5px;
   font-weight: 700;
   color: #ffffff;
-}
-.win-title {
+}}
+.win-title {{
   font-family: "Inter";
   font-size: 12px;
   font-weight: 500;
-  color: #b7c0dd;
-}
+  color: {t['text_dim']};
+}}
 """
 
 
@@ -107,7 +107,7 @@ class Panel:
             raise SystemExit(0)
 
         windows = state.get("windows") or []
-        self.hidden = windows[VISIBLE:]
+        self.hidden = windows[visible_slot_count():]
         if not self.hidden:
             cleanup_files()
             raise SystemExit(0)
@@ -133,7 +133,7 @@ class Panel:
         self._prepare_rows(screen_w, arrow_x)
 
         provider = Gtk.CssProvider()
-        provider.load_from_data(CSS)
+        provider.load_from_data(build_css().encode())
         Gtk.StyleContext.add_provider_for_screen(
             Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
         )

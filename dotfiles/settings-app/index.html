@@ -50,7 +50,16 @@
       <!-- Внешний вид -->
       <section class="page" data-page="appearance">
         <div class="card">
-          <div class="card-head"><h2>Акцентный цвет</h2><span class="muted">цвет стекла, закладок и лаунчера</span></div>
+          <div class="card-head"><h2>Дизайн</h2><span class="muted">стиль панели, всплывающих меню и кнопок</span></div>
+          <div class="design-grid" id="design-grid"></div>
+          <div class="row">
+            <div class="row-label"><b>Тёмная тема везде</b><span>GTK, GNOME/XDG, KDE Plasma (если есть), driftwm и панель</span></div>
+            <div class="row-ctl"><button class="btn" id="btn-dark-all">󰒓 Тёмная тема везде</button></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Акцентный цвет</h2><span class="muted">расцветки и свой цвет</span></div>
           <div class="swatches" id="swatches"></div>
           <div class="row">
             <div class="row-label"><b>Свой цвет</b><span>HEX, например #89b4fa</span></div>
@@ -108,19 +117,32 @@
         </div>
 
         <div class="card">
-          <div class="card-head"><h2>Верхняя панель</h2><span class="muted">Liquid Glass · Waybar</span></div>
+          <div class="card-head"><h2>Верхняя панель</h2><span class="muted">Waybar · дизайн, форма и размеры</span></div>
+          <div class="row">
+            <div class="row-label"><b>Форма капсул</b><span>пилюля, скругления или квадраты</span></div>
+            <div class="row-ctl shape-btns">
+              <button class="btn small shape-btn" data-shape="pill">Пилюля</button>
+              <button class="btn small shape-btn" data-shape="round">Скруглённые</button>
+              <button class="btn small shape-btn" data-shape="square">Квадраты</button>
+            </div>
+          </div>
           <div class="row">
             <div class="row-label"><b>Прозрачность стекла</b><span>фон капсул панели</span></div>
             <div class="row-ctl"><input type="range" id="wb-alpha" min="0.1" max="0.95" step="0.01"><span class="val" id="v-wb-alpha"></span></div>
           </div>
           <div class="row">
-            <div class="row-label"><b>Скругление капсул</b><span>999 = пилюля</span></div>
-            <div class="row-ctl"><input type="range" id="wb-radius" min="14" max="999" step="1"><span class="val" id="v-wb-radius"></span></div>
+            <div class="row-label"><b>Скругление капсул</b><span>999 = пилюля, 0 = квадраты</span></div>
+            <div class="row-ctl"><input type="range" id="wb-radius" min="0" max="999" step="1"><span class="val" id="v-wb-radius"></span></div>
           </div>
           <div class="row">
             <div class="row-label"><b>Высота панели</b><span>px</span></div>
             <div class="row-ctl"><input type="range" id="wb-height" min="32" max="60" step="1"><span class="val" id="v-wb-height"></span></div>
           </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Элементы панели</h2><span class="muted">любой модуль можно скрыть и вернуть</span><button class="btn small ghost" id="modules-reset">Показать все</button></div>
+          <div id="module-groups"></div>
         </div>
       </section>
 

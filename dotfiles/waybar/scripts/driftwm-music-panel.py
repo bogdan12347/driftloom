@@ -17,7 +17,7 @@ gi.require_version("GtkLayerShell", "0.1")
 gi.require_version("GLibUnix", "2.0")
 from gi.repository import Gdk, GLib, GLibUnix, Gtk, GtkLayerShell, Pango  # noqa: E402
 
-from driftwm_windows_lib import measure  # noqa: E402
+from driftwm_windows_lib import get_state, panel_tokens, row_positions  # noqa: E402
 
 FLAG = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "driftwm-music-panel.flag")
 PIDFILE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "driftwm-music-panel.pid")
@@ -75,26 +75,24 @@ def load_accent():
 
 
 def build_css():
-    accent, a28, a92 = load_accent()
+    t = panel_tokens()
+    a28 = t["accent_a28"]
+    a92 = t["accent_a92"]
     return f"""
 window {{ background-color: transparent; }}
 .music-panel {{
-  background-color: rgba(18, 20, 36, 0.95);
-  background-image: linear-gradient(180deg,
-      rgba(255, 255, 255, 0.26) 0%,
-      rgba(255, 255, 255, 0.09) 38%,
-      rgba(255, 255, 255, 0.02) 60%,
-      rgba(120, 160, 255, 0.12) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.26);
-  border-radius: 22px;
+  background-color: {t['panel_bg']};
+  background-image: {t['panel_image']};
+  border: {t['panel_border']};
+  border-radius: {t['panel_radius']}px;
   padding: 14px 16px 12px 16px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  box-shadow: {t['panel_shadow']};
 }}
 .music-badge {{
-  background-color: {a28};
+  background-color: {t['badge_bg']};
   border: 1px solid rgba(255, 255, 255, 0.30);
   border-radius: 999px;
-  color: #f2f4ff;
+  color: {t['text']};
   font-family: "JetBrainsMono Nerd Font", "Symbols Nerd Font";
   font-size: 21px;
   min-width: 46px;
@@ -102,10 +100,10 @@ window {{ background-color: transparent; }}
   padding: 0;
 }}
 .music-badge-big {{
-  background-color: {a28};
+  background-color: {t['badge_bg']};
   border: 1px solid rgba(255, 255, 255, 0.30);
   border-radius: 999px;
-  color: #f2f4ff;
+  color: {t['text']};
   font-family: "JetBrainsMono Nerd Font", "Symbols Nerd Font";
   font-size: 28px;
   min-width: 64px;
@@ -122,7 +120,7 @@ window {{ background-color: transparent; }}
   font-family: "Inter";
   font-size: 12px;
   font-weight: 500;
-  color: #b7c0dd;
+  color: {t['text_dim']};
 }}
 .music-player {{
   font-family: "Inter";
@@ -195,13 +193,13 @@ button.music-play:hover label {{ color: #0d1022; }}
   font-family: "Inter";
   font-size: 13px;
   font-weight: 700;
-  color: #eef3ff;
+  color: {t['text']};
 }}
 .music-empty-hint {{
   font-family: "Inter";
   font-size: 11.5px;
   font-weight: 500;
-  color: #9aa3bf;
+  color: {t['text_dim']};
 }}
 """
 
@@ -292,14 +290,18 @@ class MusicPanel:
         GtkLayerShell.set_namespace(self.win, "driftwm-music-panel")
         GtkLayerShell.set_layer(self.win, GtkLayerShell.Layer.OVERLAY)
         GtkLayerShell.set_anchor(self.win, GtkLayerShell.Edge.TOP, True)
-        GtkLayerShell.set_anchor(self.win, GtkLayerShell.Edge.RIGHT, True)
+        GtkLayerShell.set_anchor(self.win, GtkLayerShell.Edge.LEFT, True)
         GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.TOP, TOP_MARGIN)
 
-        settings_w = (
-            measure(SETTINGS_TEXT, 13.5, int(Pango.Weight.SEMIBOLD), MONO) + 22 + 2
-        )
-        right_margin = int(round(23 + settings_w)) + RIGHT_OFFSET
-        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.RIGHT, right_margin)
+        state = get_state()
+        pos, _total, screen_w = row_positions(state) if state else ({}, 0, 1920)
+        if "custom/music" in pos:
+            m_left, m_width = pos["custom/music"]
+            left = int(round(m_left + m_width)) - PANEL_WIDTH + RIGHT_OFFSET
+            left = max(12, min(screen_w - PANEL_WIDTH - 12, left))
+        else:
+            left = max(12, min(screen_w - PANEL_WIDTH - 12, screen_w - PANEL_WIDTH - 15))
+        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.LEFT, left)
         GtkLayerShell.set_keyboard_mode(self.win, GtkLayerShell.KeyboardMode.NONE)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)

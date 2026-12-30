@@ -7,7 +7,7 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   const PAGES = {
-    appearance: ['Внешний вид', 'Обои, акцент, стекло и окна'],
+    appearance: ['Внешний вид', 'Дизайн, обои, акцент, панель и окна'],
     display: ['Экран', 'Разрешение, частота обновления и масштаб'],
     wifi: ['Wi-Fi и сеть', 'Беспроводные сети и проводное подключение'],
     bluetooth: ['Bluetooth', 'Адаптер и устройства'],
@@ -105,15 +105,30 @@
   function closeModal() { $('#modal').classList.add('hidden'); modalCb = null; }
 
   /* ---------- рендер: внешний вид ---------- */
+  const fmtRadius = (v) => (v >= 999 ? 'пилюля' : (v === 0 ? 'квадраты' : v + ' px'));
+
   function renderAppearance() {
     const wb = S.waybar, wm = S.wm, wp = S.wallpaper;
-    applyAccentVars(wb.accent);
+    applyAccentVars(wb.effective_accent || wb.accent);
     $('#accent-hex').textContent = wb.accent;
     $('#accent-custom').value = wb.accent;
 
+    const dg = $('#design-grid');
+    if (dg) {
+      dg.innerHTML = (S.designs || []).map((d) =>
+        `<div class="design-card${wb.design === d.id ? ' active' : ''}" data-design="${esc(d.id)}">
+          <div class="d-preview d-${esc(d.id)}"><i></i><i></i><i></i></div>
+          <div class="d-name">${esc(d.name)}</div>
+          <div class="d-desc">${esc(d.desc)}</div>
+        </div>`).join('');
+    }
+
     const sw = $('#swatches');
-    sw.innerHTML = (S.accentPresets || []).map((c) =>
-      `<div class="swatch${c.toLowerCase() === wb.accent.toLowerCase() ? ' active' : ''}" data-color="${esc(c)}" style="background:${esc(c)}" title="${esc(c)}"></div>`).join('');
+    sw.innerHTML = (S.accentPresets || []).map((p) => {
+      const color = typeof p === 'string' ? p : p.color;
+      const name = typeof p === 'string' ? p : (p.name || p.color);
+      return `<div class="swatch${color.toLowerCase() === wb.accent.toLowerCase() ? ' active' : ''}" data-color="${esc(color)}" style="background:${esc(color)}" title="${esc(name)} · ${esc(color)}"></div>`;
+    }).join('');
 
     // обои
     const cur = wp.file ? wp.file.split('/').pop() : '—';
@@ -141,8 +156,29 @@
 
     // панель
     setRange($('#wb-alpha'), wb.glass_alpha); $('#v-wb-alpha').textContent = Math.round(wb.glass_alpha * 100) + '%';
-    setRange($('#wb-radius'), wb.bar_radius); $('#v-wb-radius').textContent = wb.bar_radius >= 999 ? 'пилюля' : wb.bar_radius + ' px';
+    setRange($('#wb-radius'), wb.bar_radius); $('#v-wb-radius').textContent = fmtRadius(wb.bar_radius);
     setRange($('#wb-height'), wb.bar_height); $('#v-wb-height').textContent = wb.bar_height + ' px';
+    $$('.shape-btn').forEach((b) => {
+      const sh = b.dataset.shape;
+      const on = sh === 'pill' ? wb.bar_radius >= 999 : (sh === 'square' ? wb.bar_radius === 0 : (wb.bar_radius > 0 && wb.bar_radius < 120));
+      b.classList.toggle('active', on);
+    });
+
+    const mg = $('#module-groups');
+    if (mg) {
+      const hidden = new Set(wb.hidden_modules || []);
+      mg.innerHTML = (S.waybarModules || []).map((g) => `
+        <div class="module-group">
+          <div class="module-group-title">${esc(g.title)}</div>
+          <div class="module-grid">${(g.items || []).map((m) => {
+            const off = hidden.has(m.id);
+            return `<div class="module-item${off ? ' off' : ''}">
+              <div class="mlabel"><b>${esc(m.label)}</b><span class="mcode">${esc(m.id)}</span></div>
+              <label class="switch"><input type="checkbox" data-module="${esc(m.id)}"${off ? '' : ' checked'}><span></span></label>
+            </div>`;
+          }).join('')}</div>
+        </div>`).join('');
+    }
   }
 
   /* ---------- рендер: экран ---------- */
@@ -451,6 +487,19 @@
     $('#btn-refresh').addEventListener('click', async () => { await refresh(false); toast('Состояние обновлено'); });
     $('#btn-close').addEventListener('click', () => { call('quit'); });
 
+    // дизайн и тёмная тема
+    $('#design-grid').addEventListener('click', async (e) => {
+      const c = e.target.closest('.design-card');
+      if (!c) return;
+      await act('set_waybar', { design: c.dataset.design });
+      await refresh();
+    });
+    $('#btn-dark-all').addEventListener('click', async () => {
+      const r = await call('dark_all');
+      if (r && r.ok) toast(r.message || 'Тёмная тема включена');
+      else toast((r && r.error) || 'Не удалось применить тёмную тему', true);
+    });
+
     // акцент
     $('#swatches').addEventListener('click', async (e) => {
       const sw = e.target.closest('.swatch');
@@ -484,8 +533,27 @@
 
     // панель
     bindRange($('#wb-alpha'), $('#v-wb-alpha'), (v) => Math.round(v * 100) + '%', 'set_waybar', 'glass_alpha', false);
-    bindRange($('#wb-radius'), $('#v-wb-radius'), (v) => v >= 999 ? 'пилюля' : v + ' px', 'set_waybar', 'bar_radius', true);
+    bindRange($('#wb-radius'), $('#v-wb-radius'), fmtRadius, 'set_waybar', 'bar_radius', true);
     bindRange($('#wb-height'), $('#v-wb-height'), (v) => v + ' px', 'set_waybar', 'bar_height', true);
+    $$('.shape-btn').forEach((b) => b.addEventListener('click', async () => {
+      const sh = b.dataset.shape;
+      const r = sh === 'pill' ? 999 : (sh === 'square' ? 0 : 18);
+      await act('set_waybar', { bar_radius: r });
+      await refresh();
+    }));
+    $('#module-groups').addEventListener('change', async (e) => {
+      const cb = e.target.closest('input[data-module]');
+      if (!cb) return;
+      const hidden = new Set((S.waybar && S.waybar.hidden_modules) || []);
+      if (cb.checked) hidden.delete(cb.dataset.module); else hidden.add(cb.dataset.module);
+      await act('set_waybar', { hidden_modules: [...hidden] });
+      await refresh();
+    });
+    $('#modules-reset').addEventListener('click', async () => {
+      await act('set_waybar', { hidden_modules: [] });
+      await refresh();
+      toast('Все элементы панели возвращены');
+    });
 
     // экран
     $('#display-cards').addEventListener('change', (e) => {

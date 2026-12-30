@@ -24,7 +24,7 @@ window#waybar {
 }
 
 .modules-left,
-.modules-center,
+#group-center-nav,
 .modules-right {
   background: transparent;
   padding: 0;
@@ -124,7 +124,7 @@ window#waybar {
 }
 
 /* ---------- Центр: навигация по холсту driftwm -------------------------- */
-.modules-center {
+#group-center-nav {
   padding: 0 5px;
 }
 

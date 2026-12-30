@@ -1,5 +1,6 @@
 /* ШАБЛОН: рендерится приложением настроек в style.css.
-   Токены: __ACCENT__, __ACCENT_A_28__, __ACCENT_A_92__, __GLASS_BG__, __BAR_RADIUS__ */
+   Токены: __ACCENT__, __ACCENT_A_28__, __ACCENT_A_92__, __GLASS_BG__,
+   __BAR_RADIUS__; блок выбранного дизайна добавляется в конец файла. */
 /* ==========================================================================
    Waybar — Liquid Glass для driftwm
    Капсулы-«острова» из жидкого стекла: полупрозрачная тёмная база, глянцевый
@@ -26,7 +27,7 @@ window#waybar {
 }
 
 .modules-left,
-.modules-center,
+#group-center-nav,
 .modules-right {
   background: transparent;
   padding: 0;
@@ -126,7 +127,7 @@ window#waybar {
 }
 
 /* ---------- Центр: навигация по холсту driftwm -------------------------- */
-.modules-center {
+#group-center-nav {
   padding: 0 5px;
 }
 
@@ -331,3 +332,6 @@ tooltip label {
   font-weight: 500;
   text-shadow: none;
 }
+
+/* ---------- Дизайн (генерируется приложением настроек) ------------------ */
+__DESIGN_OVERRIDES__

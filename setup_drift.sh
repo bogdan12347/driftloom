@@ -84,7 +84,6 @@ write_file() {
 #  1. Пакеты
 # -----------------------------------------------------------------------------
 if [ "$WITH_PACKAGES" -eq 1 ]; then
-  log "Установка пакетов из официальных репозиториев…"
   PKGS=(
     # driftwm и сборка из AUR
     base-devel git rust cargo pkgconf meson ninja
@@ -95,59 +94,84 @@ if [ "$WITH_PACKAGES" -eq 1 ]; then
     grim slurp wl-clipboard cliphist
     playerctl brightnessctl networkmanager wireplumber pipewire pipewire-pulse pipewire-alsa
     polkit-gnome bluez bluez-utils zenity mpv
-    python-gobject gtk-layer-shell webkit2gtk-4.1 edid-decode libdrm
+    python-gobject gtk-layer-shell webkit2gtk-4.1 v4l-utils libdrm
     # шрифты, иконки, утилиты
     ttf-jetbrains-mono-nerd inter-font adwaita-fonts adwaita-icon-theme
     jq librsvg libnotify curl
   )
-  $SUDO pacman -S --needed --noconfirm "${PKGS[@]}"
+
+  # Если всё уже стоит (пакеты + driftwm + mpvpaper), не запускаем pacman/AUR заново —
+  # идём дальше по скрипту: конфиги, скрипты, обои, проверка config, сервисы.
+  MISSING_PKGS="$(pacman -T "${PKGS[@]}" 2>/dev/null || true)"
+  if command -v driftwm >/dev/null 2>&1 \
+     && command -v mpvpaper >/dev/null 2>&1 \
+     && [ -z "$MISSING_PKGS" ]; then
+    log "Все нужные пакеты и driftwm уже установлены — пропускаю установку и иду дальше по скрипту."
+  else
+    log "Установка пакетов из официальных репозиториев…"
+    if [ -n "$MISSING_PKGS" ]; then
+      log "Не хватает пакетов: $(printf '%s' "$MISSING_PKGS" | tr '\n' ' ')"
+    fi
+    $SUDO pacman -S --needed --noconfirm "${PKGS[@]}"
+
+    # driftwm: paru/yay, иначе — AUR-репозиторий + makepkg
+    if command -v driftwm >/dev/null 2>&1; then
+      ok "driftwm уже установлен"
+    elif command -v paru >/dev/null 2>&1; then
+      log "Установка driftwm из AUR через paru…"
+      paru -S --needed --noconfirm driftwm
+    elif command -v yay >/dev/null 2>&1; then
+      log "Установка driftwm из AUR через yay…"
+      yay -S --needed --noconfirm driftwm
+    else
+      log "Установка driftwm из AUR (git + makepkg)…"
+      BUILD="$(mktemp -d)"
+      trap 'rm -rf "$BUILD"' EXIT
+      git clone --depth 1 https://aur.archlinux.org/driftwm.git "$BUILD/driftwm"
+      ( cd "$BUILD/driftwm" && makepkg -si --noconfirm )
+    fi
+    command -v driftwm >/dev/null 2>&1 || die "driftwm так и не установился."
+
+    # mpvpaper — живые видео-обои (AUR)
+    if command -v mpvpaper >/dev/null 2>&1; then
+      ok "mpvpaper уже установлен"
+    elif command -v paru >/dev/null 2>&1; then
+      log "Установка mpvpaper из AUR через paru…"
+      paru -S --needed --noconfirm mpvpaper || warn "mpvpaper: не удалось установить — живые обои будут недоступны."
+    elif command -v yay >/dev/null 2>&1; then
+      log "Установка mpvpaper из AUR через yay…"
+      yay -S --needed --noconfirm mpvpaper || warn "mpvpaper: не удалось установить — живые обои будут недоступны."
+    else
+      log "Сборка mpvpaper из AUR (git + makepkg)…"
+      BUILD="$(mktemp -d)"
+      trap 'rm -rf "$BUILD"' EXIT
+      git clone --depth 1 https://aur.archlinux.org/mpvpaper.git "$BUILD/mpvpaper"
+      ( cd "$BUILD/mpvpaper" && makepkg -si --noconfirm ) || warn "mpvpaper: сборка не удалась — живые обои будут недоступны."
+      rm -rf "$BUILD"
+    fi
+  fi
 
   # seatd — бэкенд libseat для запуска driftwm с TTY без logind-сессии
-  if command -v systemctl >/dev/null 2>&1; then
+  if command -v systemctl >/dev/null 2>&1 && ! systemctl is-active --quiet seatd 2>/dev/null; then
     $SUDO systemctl enable --now seatd 2>/dev/null || warn "seatd: не удалось включить (systemd недоступен?)"
   fi
   if ! id -nG "$USER" | tr ' ' '\n' | grep -qx seat; then
     $SUDO usermod -aG seat "$USER" && warn "Пользователь $USER добавлен в группу seat — нужен перезаход в сессию."
   fi
-
-  # driftwm: paru/yay, иначе — AUR-репозиторий + makepkg
-  if command -v driftwm >/dev/null 2>&1; then
-    ok "driftwm уже установлен: $(driftwm --version 2>/dev/null | head -1)"
-  elif command -v paru >/dev/null 2>&1; then
-    log "Установка driftwm из AUR через paru…"
-    paru -S --needed --noconfirm driftwm
-  elif command -v yay >/dev/null 2>&1; then
-    log "Установка driftwm из AUR через yay…"
-    yay -S --needed --noconfirm driftwm
-  else
-    log "Установка driftwm из AUR (git + makepkg)…"
-    BUILD="$(mktemp -d)"
-    trap 'rm -rf "$BUILD"' EXIT
-    git clone --depth 1 https://aur.archlinux.org/driftwm.git "$BUILD/driftwm"
-    ( cd "$BUILD/driftwm" && makepkg -si --noconfirm )
-  fi
-  command -v driftwm >/dev/null 2>&1 || die "driftwm так и не установился."
-  ok "driftwm: $(driftwm --version | head -1)"
-
-  # mpvpaper — живые видео-обои (AUR)
-  if command -v mpvpaper >/dev/null 2>&1; then
-    ok "mpvpaper уже установлен"
-  elif command -v paru >/dev/null 2>&1; then
-    log "Установка mpvpaper из AUR через paru…"
-    paru -S --needed --noconfirm mpvpaper || warn "mpvpaper: не удалось установить — живые обои будут недоступны."
-  elif command -v yay >/dev/null 2>&1; then
-    log "Установка mpvpaper из AUR через yay…"
-    yay -S --needed --noconfirm mpvpaper || warn "mpvpaper: не удалось установить — живые обои будут недоступны."
-  else
-    log "Сборка mpvpaper из AUR (git + makepkg)…"
-    BUILD="$(mktemp -d)"
-    trap 'rm -rf "$BUILD"' EXIT
-    git clone --depth 1 https://aur.archlinux.org/mpvpaper.git "$BUILD/mpvpaper"
-    ( cd "$BUILD/mpvpaper" && makepkg -si --noconfirm ) || warn "mpvpaper: сборка не удалась — живые обои будут недоступны."
-    rm -rf "$BUILD"
-  fi
 else
   log "Пакеты пропущены (--no-packages)."
+fi
+
+# -----------------------------------------------------------------------------
+#  Предупреждение, если установлен driftwm не поддерживаемой версии 0.24.x
+# -----------------------------------------------------------------------------
+if command -v driftwm >/dev/null 2>&1; then
+  DRIFTWM_VERSION="$(driftwm --version 2>/dev/null | head -n1 || true)"
+  if printf '%s\n' "$DRIFTWM_VERSION" | grep -Eq '0\.24(\.|$|[^0-9])'; then
+    ok "driftwm: ${DRIFTWM_VERSION} — версия 0.24.x поддерживается."
+  else
+    warn "ВНИМАНИЕ: driftwm не версии 0.24 (${DRIFTWM_VERSION:-версия не определена}) — конфиги driftloom рассчитаны на driftwm 0.24.x, возможны несовместимости."
+  fi
 fi
 
 # -----------------------------------------------------------------------------
@@ -418,9 +442,22 @@ write_file "${DEST}/waybar/config.jsonc" 644 <<'EOF_WAYBAR_CONFIG'
   "margin-left": 12,
   "margin-right": 12,
 
-  "modules-left": ["custom/launcher", "custom/win-1", "custom/win-2", "custom/win-3", "custom/win-more", "custom/stats"],
-  "modules-center": ["custom/canvas", "custom/home", "custom/bookmark-1", "custom/bookmark-2", "custom/bookmark-3", "custom/bookmark-4"],
-  "modules-right": ["custom/clock", "custom/screenshot", "custom/wallpaper", "custom/dnd", "custom/weather", "network", "custom/bluetooth", "tray", "custom/layout", "custom/music", "custom/settings"],
+  // Вся панель — одна компактная центрированная строка: при скрытии любого модуля
+  // капсулы сдвигаются без пустых «дырок» между группами.
+  "modules-left": [],
+  "modules-center": [
+    "custom/launcher", "custom/win-1", "custom/win-2", "custom/win-3", "custom/win-more", "custom/stats",
+    "group/center-nav",
+    "custom/clock", "custom/screenshot", "custom/wallpaper", "custom/dnd", "custom/weather",
+    "network", "custom/bluetooth", "tray", "custom/layout", "custom/music", "custom/settings"
+  ],
+  "modules-right": [],
+
+  // Центральная навигация по холсту — одна капсула-группа.
+  "group/center-nav": {
+    "orientation": "horizontal",
+    "modules": ["custom/canvas", "custom/home", "custom/bookmark-1", "custom/bookmark-2", "custom/bookmark-3", "custom/bookmark-4"]
+  },
 
   // ---------------------------------------------------------------- слева
   "custom/launcher": {
@@ -632,7 +669,7 @@ window#waybar {
 }
 
 .modules-left,
-.modules-center,
+#group-center-nav,
 .modules-right {
   background: transparent;
   padding: 0;
@@ -732,7 +769,7 @@ window#waybar {
 }
 
 /* ---------- Центр: навигация по холсту driftwm -------------------------- */
-.modules-center {
+#group-center-nav {
   padding: 0 5px;
 }
 
@@ -1029,7 +1066,12 @@ import json
 import subprocess
 import sys
 
-from driftwm_windows_lib import get_state, slot_payload
+from driftwm_windows_lib import (
+    get_state,
+    slot_payload,
+    visible_window_slots,
+    window_index_for_slot,
+)
 
 
 def emit(obj):
@@ -1049,7 +1091,8 @@ def main():
     def handle(st):
         nonlocal last
         wins = (st or {}).get("windows") or []
-        win = wins[slot - 1] if 0 <= slot - 1 < len(wins) else None
+        idx = window_index_for_slot(slot)
+        win = wins[idx] if idx is not None and 0 <= idx < len(wins) else None
         payload = slot_payload(slot, win)
         line = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         if line != last:
@@ -1121,6 +1164,14 @@ from gi.repository import Pango, PangoCairo  # noqa: E402
 
 VISIBLE = max(1, int(os.environ.get("DRIFTWM_WAYBAR_VISIBLE", "3") or "3"))
 
+APPEARANCE_PATH = os.path.join(
+    os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+    "driftwm-shell",
+    "appearance.json",
+)
+DESIGN_IDS = ("liquid-glass", "material-you", "apple-aqua", "monochrome")
+DEFAULT_ACCENT = "#a6e3a1"
+
 FONT = "Inter, JetBrainsMono Nerd Font, Symbols Nerd Font"
 MONO = "JetBrainsMono Nerd Font"
 
@@ -1157,6 +1208,9 @@ APP_NAMES = {
 
 # Хвостовой сдвиг: компенсирует округление/антиалиасинг GTK-лейблов Waybar.
 ARROW_X_OFFSET = 3
+ROW_X_OFFSET = 0
+
+_SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 
 _surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1)
 _cr = cairo.Context(_surface)
@@ -1238,6 +1292,166 @@ def app_icon(app_id):
     return APP_ICONS.get((app_id or "").strip(), "󰣆")
 
 
+def _hex_rgb(value):
+    h = (value or "").lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def _rgba(value, alpha):
+    r, g, b = _hex_rgb(value)
+    return f"rgba({r}, {g}, {b}, {alpha})"
+
+
+def _mix(c1, c2, ratio):
+    r1, g1, b1 = _hex_rgb(c1)
+    r2, g2, b2 = _hex_rgb(c2)
+    r = round(r1 * (1 - ratio) + r2 * ratio)
+    g = round(g1 * (1 - ratio) + g2 * ratio)
+    b = round(b1 * (1 - ratio) + b2 * ratio)
+    return f"#{max(0, min(255, r)):02x}{max(0, min(255, g)):02x}{max(0, min(255, b)):02x}"
+
+
+def load_appearance():
+    a = {
+        "design": "liquid-glass",
+        "accent": DEFAULT_ACCENT,
+        "glass_alpha": 0.95,
+        "bar_radius": 999,
+        "hidden_modules": [],
+    }
+    try:
+        with open(APPEARANCE_PATH, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, dict):
+            for k in a:
+                if k in data:
+                    a[k] = data[k]
+    except Exception:
+        pass
+    if a.get("design") not in DESIGN_IDS:
+        a["design"] = "liquid-glass"
+    accent = a.get("accent")
+    if not (isinstance(accent, str) and len(accent) == 7 and accent.startswith("#")):
+        a["accent"] = DEFAULT_ACCENT
+    try:
+        a["bar_radius"] = max(0, min(999, int(a.get("bar_radius", 999))))
+    except Exception:
+        a["bar_radius"] = 999
+    hm = a.get("hidden_modules")
+    a["hidden_modules"] = sorted({m for m in hm if isinstance(m, str)}) if isinstance(hm, list) else []
+    return a
+
+
+def hidden_modules():
+    return set(load_appearance().get("hidden_modules") or [])
+
+
+def visible_window_slots():
+    hidden = hidden_modules()
+    return [n for n in (1, 2, 3) if f"custom/win-{n}" not in hidden]
+
+
+def visible_slot_count():
+    return len(visible_window_slots())
+
+
+def window_index_for_slot(slot):
+    """Индекс окна (0-based) для слота win-N с учётом скрытых модулей."""
+    slots = visible_window_slots()
+    if slot not in slots:
+        return None
+    return slots.index(slot)
+
+
+def panel_tokens():
+    """Цвета и форма всплывающих панелей под текущий дизайн и настройки."""
+    a = load_appearance()
+    design = a["design"]
+    eff = "#e6e8ee" if design == "monochrome" else a["accent"]
+    bar_radius = int(a.get("bar_radius", 999))
+    if bar_radius == 0:
+        radius = 0
+    elif bar_radius < 999:
+        radius = max(0, min(32, bar_radius))
+    else:
+        radius = {
+            "liquid-glass": 22,
+            "material-you": 28,
+            "apple-aqua": 22,
+            "monochrome": 16,
+        }.get(design, 22)
+
+    t = {
+        "design": design,
+        "accent": eff,
+        "accent_a28": _rgba(eff, 0.28),
+        "accent_a92": _rgba(eff, 0.92),
+        "accent_soft": _rgba(eff, 0.22),
+        "hover_bg": "rgba(255, 255, 255, 0.12)",
+        "selected_bg": _rgba(eff, 0.28),
+        "badge_bg": _rgba(eff, 0.28),
+        "text": "#f2f4ff",
+        "text_dim": "#b7c0dd",
+        "panel_radius": radius,
+    }
+    if design == "material-you":
+        surface = _mix("#121424", eff, 0.16)
+        t.update(
+            panel_bg=_rgba(surface, 0.96),
+            panel_image="none",
+            panel_border=f"1px solid {_rgba(eff, 0.32)}",
+            panel_shadow="0 10px 30px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.05)",
+            hover_bg=_rgba(eff, 0.16),
+        )
+    elif design == "apple-aqua":
+        surface = _mix("#0b2a45", eff, 0.12)
+        t.update(
+            panel_bg=_rgba(surface, 0.95),
+            panel_image=(
+                "linear-gradient(180deg,\n"
+                "      rgba(255, 255, 255, 0.48) 0%,\n"
+                "      rgba(255, 255, 255, 0.16) 40%,\n"
+                "      rgba(255, 255, 255, 0.04) 54%,\n"
+                "      rgba(190, 230, 255, 0.16) 100%)"
+            ),
+            panel_border="1px solid rgba(205, 238, 255, 0.55)",
+            panel_shadow=(
+                "0 12px 32px rgba(0, 0, 0, 0.42), "
+                "inset 0 1px 0 rgba(255, 255, 255, 0.75), "
+                "inset 0 -1px 0 rgba(140, 210, 255, 0.25)"
+            ),
+            hover_bg=_rgba(eff, 0.16),
+        )
+    elif design == "monochrome":
+        t.update(
+            panel_bg=_rgba("#121316", 0.96),
+            panel_image="none",
+            panel_border="1px solid rgba(255, 255, 255, 0.20)",
+            panel_shadow="0 10px 28px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08)",
+            hover_bg="rgba(255, 255, 255, 0.14)",
+            selected_bg="rgba(255, 255, 255, 0.22)",
+            badge_bg="rgba(255, 255, 255, 0.16)",
+            text="#f2f2f3",
+            text_dim="#c9ccd2",
+        )
+    else:
+        t.update(
+            panel_bg=_rgba("#121424", 0.95),
+            panel_image=(
+                "linear-gradient(180deg,\n"
+                "      rgba(255, 255, 255, 0.26) 0%,\n"
+                "      rgba(255, 255, 255, 0.09) 38%,\n"
+                "      rgba(255, 255, 255, 0.02) 60%,\n"
+                "      rgba(120, 160, 255, 0.12) 100%)"
+            ),
+            panel_border="1px solid rgba(255, 255, 255, 0.26)",
+            panel_shadow="0 12px 32px rgba(0, 0, 0, 0.48)",
+        )
+    return t
+
+
 def get_state():
     """Возвращает состояние driftwm (State) или None."""
     try:
@@ -1299,32 +1513,204 @@ def _capsule_width(text, px, weight, pad, family=FONT):
     return int(measure(text, px, weight, family) + pad * 2 + 2)
 
 
+def _json_text(args, timeout=1.5):
+    try:
+        out = subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=timeout, text=True)
+    except Exception:
+        return ""
+    for line in out.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            data = json.loads(line)
+        except Exception:
+            continue
+        if isinstance(data, dict):
+            return str(data.get("text", ""))
+    return ""
+
+
+def _first_line(args, timeout=1.5):
+    try:
+        out = subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=timeout, text=True)
+        return out.strip().splitlines()[0] if out.strip() else ""
+    except Exception:
+        return ""
+
+
+def _network_text():
+    try:
+        out = subprocess.check_output(
+            ["nmcli", "-t", "-f", "TYPE,STATE,DEVICE,CONNECTION", "device", "status"],
+            stderr=subprocess.DEVNULL,
+            timeout=1.5,
+            text=True,
+        )
+    except Exception:
+        return "󰤭  offline"
+    eth = None
+    for line in out.splitlines():
+        parts = line.split(":", 3)
+        if len(parts) < 4:
+            continue
+        typ, state, dev, conn = (p.strip() for p in parts)
+        if typ == "wifi" and state == "connected" and conn:
+            return f"󰤨  {conn}"
+        if typ in ("ethernet", "802-3-ethernet") and state.startswith("connected") and dev and eth is None:
+            eth = dev
+    if eth:
+        return f"󰈀  {eth}"
+    return "󰤭  offline"
+
+
+def _tray_width():
+    try:
+        out = subprocess.check_output(
+            [
+                "gdbus", "call", "--session", "--dest", "org.kde.StatusNotifierWatcher",
+                "--object-path", "/StatusNotifierWatcher", "--method",
+                "org.freedesktop.DBus.Properties.Get", "org.kde.StatusNotifierWatcher",
+                "RegisteredStatusNotifierItems",
+            ],
+            stderr=subprocess.DEVNULL,
+            timeout=1.5,
+            text=True,
+        )
+        n = out.count("'") // 2
+    except Exception:
+        n = 0
+    if n <= 0:
+        return 20
+    return 18 + n * 15 + (n - 1) * 8 + 2
+
+
+def row_positions(state):
+    """Позиции и ширины всех видимых капсул в единой центрированной строке Waybar."""
+    wins = (state or {}).get("windows") or []
+    hidden = hidden_modules()
+    slots = visible_window_slots()
+    visible_count = len(slots)
+    items = []
+
+    # Слева: лаунчер, окна, стрелка, статистика
+    for mod in ("custom/launcher", "custom/win-1", "custom/win-2", "custom/win-3", "custom/win-more"):
+        if mod in hidden:
+            continue
+        if mod == "custom/launcher":
+            items.append((mod, _capsule_width("✦", 14, int(Pango.Weight.SEMIBOLD), 11)))
+        elif mod == "custom/win-more":
+            if len(wins) > visible_count:
+                items.append((mod, _capsule_width("›", 15, int(Pango.Weight.BOLD), 10)))
+        else:
+            slot_num = int(mod.rsplit("-", 1)[1])
+            idx = slots.index(slot_num) if slot_num in slots else None
+            win = wins[idx] if idx is not None and idx < len(wins) else None
+            text = slot_payload(slot_num, win).get("text", "")
+            if not text:
+                continue
+            if slot_num == 1:
+                items.append((mod, _capsule_width(text, 12.5, int(Pango.Weight.SEMIBOLD), 14)))
+            else:
+                items.append((mod, _capsule_width(text, 11.5, int(Pango.Weight.SEMIBOLD), 11)))
+
+    if "custom/stats" not in hidden:
+        txt = _json_text([os.path.join(_SCRIPTS_DIR, "driftwm-stats.sh")]) or "󰻠 0%  󰍛 0%  󰔏 0°"
+        items.append((
+            "custom/stats",
+            _capsule_width(txt, 11.5, int(Pango.Weight.SEMIBOLD), 13, MONO) + int(len(txt) * 0.1),
+        ))
+
+    # Центр: одна капсула-группа навигации по холсту
+    center_visible = [
+        m for m in (
+            "custom/canvas", "custom/home", "custom/bookmark-1",
+            "custom/bookmark-2", "custom/bookmark-3", "custom/bookmark-4",
+        ) if m not in hidden
+    ]
+    if center_visible:
+        child_widths = []
+        if "custom/canvas" in center_visible:
+            s = state or {}
+            cam = s.get("camera") or [0, 0]
+            try:
+                zoom_pct = int(round(float(s.get("zoom", 1)) * 100))
+            except Exception:
+                zoom_pct = 100
+            try:
+                cx, cy = int(round(float(cam[0]))), int(round(float(cam[1])))
+            except Exception:
+                cx, cy = 0, 0
+            ctext = f"◎ {cx}, {cy}  ·  {zoom_pct}%"
+            child_widths.append(_capsule_width(ctext, 11, int(Pango.Weight.SEMIBOLD), 12, MONO) + int(len(ctext) * 0.1) + 2)
+        if "custom/home" in center_visible:
+            child_widths.append(_capsule_width("⌂ 0,0", 11.5, int(Pango.Weight.SEMIBOLD), 11, MONO) + 2)
+        for bm in ("custom/bookmark-1", "custom/bookmark-2", "custom/bookmark-3", "custom/bookmark-4"):
+            if bm in center_visible:
+                child_widths.append(max(20, int(round(measure("1", 11, int(Pango.Weight.BOLD), MONO)))) + 18 + 2)
+        group_w = sum(child_widths) + 2 * max(0, len(child_widths) - 1) + 10 + 2
+        items.append(("group/center-nav", group_w))
+
+    # Справа: часы, действия, погода, сеть, Bluetooth, трей, раскладка, музыка, настройки
+    right_order = (
+        "custom/clock", "custom/screenshot", "custom/wallpaper", "custom/dnd",
+        "custom/weather", "network", "custom/bluetooth", "tray", "custom/layout",
+        "custom/music", "custom/settings",
+    )
+    for mod in right_order:
+        if mod in hidden:
+            continue
+        if mod == "custom/clock":
+            txt = _json_text([os.path.join(_SCRIPTS_DIR, "driftwm-clock.sh")]) or "00:00  •  Пн, 01.01"
+            w = _capsule_width(txt, 12.5, int(Pango.Weight.BOLD), 14) + int(len(txt) * 0.2)
+        elif mod == "custom/screenshot":
+            w = _capsule_width("󰄀", 13, int(Pango.Weight.SEMIBOLD), 11, MONO)
+        elif mod == "custom/wallpaper":
+            w = _capsule_width("󰋩", 13.5, int(Pango.Weight.SEMIBOLD), 11, MONO)
+        elif mod == "custom/dnd":
+            txt = _json_text([os.path.join(_SCRIPTS_DIR, "driftwm-dnd.sh")]) or "󰂚"
+            w = _capsule_width(txt, 13, int(Pango.Weight.SEMIBOLD), 11, MONO)
+        elif mod == "custom/weather":
+            txt = _json_text([os.path.join(_SCRIPTS_DIR, "driftwm-weather.sh")]) or "󰖔  --°C"
+            w = _capsule_width(txt, 12.5, int(Pango.Weight.SEMIBOLD), 14)
+        elif mod == "network":
+            w = _capsule_width(_network_text(), 12.5, int(Pango.Weight.SEMIBOLD), 12)
+        elif mod == "custom/bluetooth":
+            txt = _json_text([os.path.expanduser("~/.local/bin/driftwm-bluetooth.sh"), "waybar"]) or "󰂲 BT"
+            w = _capsule_width(txt, 12.5, int(Pango.Weight.SEMIBOLD), 12)
+        elif mod == "tray":
+            w = _tray_width()
+        elif mod == "custom/layout":
+            txt = _first_line(["driftwm", "msg", "layout", "--short"]) or "us"
+            w = _capsule_width(txt, 10, int(Pango.Weight.BOLD), 10, MONO) + int(round(len(txt) * 0.5))
+        elif mod == "custom/music":
+            w = _capsule_width("󰝚", 14, int(Pango.Weight.SEMIBOLD), 11, MONO)
+        elif mod == "custom/settings":
+            w = _capsule_width("󰒓", 13.5, int(Pango.Weight.SEMIBOLD), 11, MONO)
+        else:
+            continue
+        items.append((mod, w))
+
+    screen_w = 1920
+    for out in (state or {}).get("outputs") or []:
+        if out.get("active") and out.get("size"):
+            screen_w = int(out["size"][0])
+            break
+    total = sum(w + 6 for _m, w in items) + 2 * max(0, len(items) - 1)
+    cur = screen_w / 2 - total / 2
+    pos = {}
+    for mod, w in items:
+        pos[mod] = (cur + 3 + ROW_X_OFFSET, w)
+        cur += w + 6 + 2
+    return pos, total, screen_w
+
+
 def compute_arrow_x(state):
     """X-координата (пиксели) левого края капсулы-стрелки «›» на панели."""
-    wins = (state or {}).get("windows") or []
-    texts = []
-    if len(wins) > 0:
-        texts.append(slot_payload(1, wins[0]).get("text", ""))
-    if len(wins) > 1:
-        texts.append(slot_payload(2, wins[1]).get("text", ""))
-    if len(wins) > 2:
-        texts.append(slot_payload(3, wins[2]).get("text", ""))
-
-    # margin-left бара (12) + margin-left капсулы (3)
-    x = 15
-    # launcher: ✦, Inter 14px 600, padding 0 11px
-    x += _capsule_width("✦", 14, int(Pango.Weight.SEMIBOLD), 11)
-    x += 8  # margin-right 3 + spacing 2 + margin-left 3
-
-    # win-1: Inter 12.5px 600, padding 0 14px
-    x += _capsule_width(texts[0] if len(texts) > 0 else "", 12.5, int(Pango.Weight.SEMIBOLD), 14)
-    x += 8
-    # win-2, win-3: Inter 11.5px 600, padding 0 11px
-    x += _capsule_width(texts[1] if len(texts) > 1 else "", 11.5, int(Pango.Weight.SEMIBOLD), 11)
-    x += 8
-    x += _capsule_width(texts[2] if len(texts) > 2 else "", 11.5, int(Pango.Weight.SEMIBOLD), 11)
-    x += 8
-    return int(round(x)) + ARROW_X_OFFSET
+    pos, _total, _sw = row_positions(state)
+    if "custom/win-more" in pos:
+        return int(round(pos["custom/win-more"][0])) + ARROW_X_OFFSET
+    return 15 + ARROW_X_OFFSET
 EOF_WAYBAR_WINDOWS_LIB
 
 write_file "${DEST}/waybar/scripts/driftwm-win-more.sh" 755 <<'EOF_WAYBAR_WINMORE'
@@ -1334,7 +1720,12 @@ write_file "${DEST}/waybar/scripts/driftwm-win-more.sh" 755 <<'EOF_WAYBAR_WINMOR
 # и «‹», пока открыто меню невместившихся окон (driftwm-win-menu.sh).
 # Печатает JSON-строки для custom/win-more.
 set -u
-VISIBLE="${DRIFTWM_WAYBAR_VISIBLE:-3}"
+DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+if [ -n "${DRIFTWM_WAYBAR_VISIBLE:-}" ]; then
+  VISIBLE="$DRIFTWM_WAYBAR_VISIBLE"
+else
+  VISIBLE="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from driftwm_windows_lib import visible_slot_count; print(visible_slot_count())' "$DIR" 2>/dev/null || echo 3)"
+fi
 FLAG="${XDG_RUNTIME_DIR:-/tmp}/driftwm-win-menu.flag"
 
 if ! driftwm msg --json state >/dev/null 2>&1; then
@@ -1413,7 +1804,6 @@ from gi.repository import Gdk, GLib, GLibUnix, Gtk, GtkLayerShell, Pango  # noqa
 
 from driftwm_windows_lib import (  # noqa: E402
     FONT,
-    VISIBLE,
     app_display,
     app_icon,
     clean_text,
@@ -1421,6 +1811,8 @@ from driftwm_windows_lib import (  # noqa: E402
     compute_arrow_x,
     get_state,
     measure,
+    panel_tokens,
+    visible_slot_count,
 )
 
 FLAG = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "driftwm-win-menu.flag")
@@ -1441,45 +1833,44 @@ TITLE_WEIGHT = int(Pango.Weight.MEDIUM)
 ROW_PAD_X = 10  # .win-row padding 5px 10px
 ROW_GAP = 8     # Gtk.Box spacing=8
 
-CSS = b"""
-window { background-color: transparent; }
-.win-panel {
-  background-color: rgba(18, 20, 36, 0.95);
-  background-image: linear-gradient(180deg,
-      rgba(255, 255, 255, 0.26) 0%,
-      rgba(255, 255, 255, 0.09) 38%,
-      rgba(255, 255, 255, 0.02) 60%,
-      rgba(120, 160, 255, 0.12) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.26);
-  border-radius: 20px;
+def build_css():
+    t = panel_tokens()
+    row_radius = max(0, int(t["panel_radius"]) - 8) if t["panel_radius"] else 0
+    return f"""
+window {{ background-color: transparent; }}
+.win-panel {{
+  background-color: {t['panel_bg']};
+  background-image: {t['panel_image']};
+  border: {t['panel_border']};
+  border-radius: {t['panel_radius']}px;
   padding: 6px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
-}
-.win-panel row {
-  border-radius: 13px;
+  box-shadow: {t['panel_shadow']};
+}}
+.win-panel row {{
+  border-radius: {row_radius}px;
   min-height: 34px;
   padding: 0;
-}
-.win-panel row:hover { background-color: rgba(255, 255, 255, 0.12); }
-.win-panel row:selected { background-color: rgba(166, 227, 161, 0.28); }
-.win-row { padding: 5px 10px; }
-.win-icon {
+}}
+.win-panel row:hover {{ background-color: {t['hover_bg']}; }}
+.win-panel row:selected {{ background-color: {t['selected_bg']}; }}
+.win-row {{ padding: 5px 10px; }}
+.win-icon {{
   font-family: "JetBrainsMono Nerd Font", "Symbols Nerd Font";
   font-size: 13px;
-  color: #f2f4ff;
-}
-.win-app {
+  color: {t['text']};
+}}
+.win-app {{
   font-family: "Inter";
   font-size: 12.5px;
   font-weight: 700;
   color: #ffffff;
-}
-.win-title {
+}}
+.win-title {{
   font-family: "Inter";
   font-size: 12px;
   font-weight: 500;
-  color: #b7c0dd;
-}
+  color: {t['text_dim']};
+}}
 """
 
 
@@ -1501,7 +1892,7 @@ class Panel:
             raise SystemExit(0)
 
         windows = state.get("windows") or []
-        self.hidden = windows[VISIBLE:]
+        self.hidden = windows[visible_slot_count():]
         if not self.hidden:
             cleanup_files()
             raise SystemExit(0)
@@ -1527,7 +1918,7 @@ class Panel:
         self._prepare_rows(screen_w, arrow_x)
 
         provider = Gtk.CssProvider()
-        provider.load_from_data(CSS)
+        provider.load_from_data(build_css().encode())
         Gtk.StyleContext.add_provider_for_screen(
             Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
         )
@@ -1888,7 +2279,7 @@ gi.require_version("GtkLayerShell", "0.1")
 gi.require_version("GLibUnix", "2.0")
 from gi.repository import Gdk, GLib, GLibUnix, Gtk, GtkLayerShell, Pango  # noqa: E402
 
-from driftwm_windows_lib import measure  # noqa: E402
+from driftwm_windows_lib import get_state, panel_tokens, row_positions  # noqa: E402
 
 FLAG = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "driftwm-music-panel.flag")
 PIDFILE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "driftwm-music-panel.pid")
@@ -1946,26 +2337,24 @@ def load_accent():
 
 
 def build_css():
-    accent, a28, a92 = load_accent()
+    t = panel_tokens()
+    a28 = t["accent_a28"]
+    a92 = t["accent_a92"]
     return f"""
 window {{ background-color: transparent; }}
 .music-panel {{
-  background-color: rgba(18, 20, 36, 0.95);
-  background-image: linear-gradient(180deg,
-      rgba(255, 255, 255, 0.26) 0%,
-      rgba(255, 255, 255, 0.09) 38%,
-      rgba(255, 255, 255, 0.02) 60%,
-      rgba(120, 160, 255, 0.12) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.26);
-  border-radius: 22px;
+  background-color: {t['panel_bg']};
+  background-image: {t['panel_image']};
+  border: {t['panel_border']};
+  border-radius: {t['panel_radius']}px;
   padding: 14px 16px 12px 16px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  box-shadow: {t['panel_shadow']};
 }}
 .music-badge {{
-  background-color: {a28};
+  background-color: {t['badge_bg']};
   border: 1px solid rgba(255, 255, 255, 0.30);
   border-radius: 999px;
-  color: #f2f4ff;
+  color: {t['text']};
   font-family: "JetBrainsMono Nerd Font", "Symbols Nerd Font";
   font-size: 21px;
   min-width: 46px;
@@ -1973,10 +2362,10 @@ window {{ background-color: transparent; }}
   padding: 0;
 }}
 .music-badge-big {{
-  background-color: {a28};
+  background-color: {t['badge_bg']};
   border: 1px solid rgba(255, 255, 255, 0.30);
   border-radius: 999px;
-  color: #f2f4ff;
+  color: {t['text']};
   font-family: "JetBrainsMono Nerd Font", "Symbols Nerd Font";
   font-size: 28px;
   min-width: 64px;
@@ -1993,7 +2382,7 @@ window {{ background-color: transparent; }}
   font-family: "Inter";
   font-size: 12px;
   font-weight: 500;
-  color: #b7c0dd;
+  color: {t['text_dim']};
 }}
 .music-player {{
   font-family: "Inter";
@@ -2066,13 +2455,13 @@ button.music-play:hover label {{ color: #0d1022; }}
   font-family: "Inter";
   font-size: 13px;
   font-weight: 700;
-  color: #eef3ff;
+  color: {t['text']};
 }}
 .music-empty-hint {{
   font-family: "Inter";
   font-size: 11.5px;
   font-weight: 500;
-  color: #9aa3bf;
+  color: {t['text_dim']};
 }}
 """
 
@@ -2163,14 +2552,18 @@ class MusicPanel:
         GtkLayerShell.set_namespace(self.win, "driftwm-music-panel")
         GtkLayerShell.set_layer(self.win, GtkLayerShell.Layer.OVERLAY)
         GtkLayerShell.set_anchor(self.win, GtkLayerShell.Edge.TOP, True)
-        GtkLayerShell.set_anchor(self.win, GtkLayerShell.Edge.RIGHT, True)
+        GtkLayerShell.set_anchor(self.win, GtkLayerShell.Edge.LEFT, True)
         GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.TOP, TOP_MARGIN)
 
-        settings_w = (
-            measure(SETTINGS_TEXT, 13.5, int(Pango.Weight.SEMIBOLD), MONO) + 22 + 2
-        )
-        right_margin = int(round(23 + settings_w)) + RIGHT_OFFSET
-        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.RIGHT, right_margin)
+        state = get_state()
+        pos, _total, screen_w = row_positions(state) if state else ({}, 0, 1920)
+        if "custom/music" in pos:
+            m_left, m_width = pos["custom/music"]
+            left = int(round(m_left + m_width)) - PANEL_WIDTH + RIGHT_OFFSET
+            left = max(12, min(screen_w - PANEL_WIDTH - 12, left))
+        else:
+            left = max(12, min(screen_w - PANEL_WIDTH - 12, screen_w - PANEL_WIDTH - 15))
+        GtkLayerShell.set_margin(self.win, GtkLayerShell.Edge.LEFT, left)
         GtkLayerShell.set_keyboard_mode(self.win, GtkLayerShell.KeyboardMode.NONE)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -2468,14 +2861,18 @@ EOF_WAYBAR_MUSIC_PANEL_SH
 write_file "${DEST}/waybar/scripts/driftwm-win-action.sh" 755 <<'EOF_WAYBAR_WINACTION'
 #!/usr/bin/env bash
 # driftwm-win-action.sh — действие по клику на слот окна в Waybar.
-# $1 = focus | close | suspend ; $2 = номер слота 1..4 (как в driftwm-windows.sh)
+# $1 = focus | close | suspend ; $2 = номер слота 1..3 (как в driftwm-windows.py)
 set -u
 action="${1:-focus}"
 n="${2:-1}"
+DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+
+idx="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from driftwm_windows_lib import window_index_for_slot; r = window_index_for_slot(int(sys.argv[2])); print("" if r is None else r)' "$DIR" "$n" 2>/dev/null || true)"
+[ -n "$idx" ] || exit 0
 
 state="$(driftwm msg --json state 2>/dev/null)" || exit 0
-id="$(printf '%s' "$state" | jq -r --argjson n "$n" '(.Ok.State.windows // [])[$n - 1].id // empty')"
-susp="$(printf '%s' "$state" | jq -r --argjson n "$n" '(.Ok.State.windows // [])[$n - 1].suspended // false')"
+id="$(printf '%s' "$state" | jq -r --argjson i "$idx" '(.Ok.State.windows // [])[$i].id // empty')"
+susp="$(printf '%s' "$state" | jq -r --argjson i "$idx" '(.Ok.State.windows // [])[$i].suspended // false')"
 [ -n "$id" ] || exit 0
 
 case "$action" in
@@ -3586,7 +3983,8 @@ EOF_PORTALS_CONF
 
 write_file "${DEST}/waybar/style.template.css" 644 <<'EOF_WAYBAR_TPL'
 /* ШАБЛОН: рендерится приложением настроек в style.css.
-   Токены: __ACCENT__, __ACCENT_A_28__, __ACCENT_A_92__, __GLASS_BG__, __BAR_RADIUS__ */
+   Токены: __ACCENT__, __ACCENT_A_28__, __ACCENT_A_92__, __GLASS_BG__,
+   __BAR_RADIUS__; блок выбранного дизайна добавляется в конец файла. */
 /* ==========================================================================
    Waybar — Liquid Glass для driftwm
    Капсулы-«острова» из жидкого стекла: полупрозрачная тёмная база, глянцевый
@@ -3613,7 +4011,7 @@ window#waybar {
 }
 
 .modules-left,
-.modules-center,
+#group-center-nav,
 .modules-right {
   background: transparent;
   padding: 0;
@@ -3713,7 +4111,7 @@ window#waybar {
 }
 
 /* ---------- Центр: навигация по холсту driftwm -------------------------- */
-.modules-center {
+#group-center-nav {
   padding: 0 5px;
 }
 
@@ -3918,6 +4316,9 @@ tooltip label {
   font-weight: 500;
   text-shadow: none;
 }
+
+/* ---------- Дизайн (генерируется приложением настроек) ------------------ */
+__DESIGN_OVERRIDES__
 EOF_WAYBAR_TPL
 
 write_file "$HOME/.local/share/driftwm-settings/app.py" 755 <<'EOF_APP_PY'
@@ -3961,8 +4362,104 @@ WALL_DIR = HOME / 'Pictures' / 'wallpapers'
 LOCALBIN = HOME / '.local' / 'bin'
 SETTINGS_SCRIPT = LOCALBIN / 'driftwm-wallpaper.sh'
 
-DEFAULT_APPEARANCE = {'accent': '#89b4fa', 'glass_alpha': 0.42, 'bar_radius': 999, 'bar_height': 40}
-ACCENT_PRESETS = ['#89b4fa', '#b4befe', '#f5c2e7', '#f38ba8', '#fab387', '#a6e3a1', '#94e2d5', '#f9e2af']
+DEFAULT_APPEARANCE = {
+    'design': 'liquid-glass',
+    'accent': '#89b4fa',
+    'glass_alpha': 0.42,
+    'bar_radius': 999,
+    'bar_height': 40,
+    'hidden_modules': [],
+}
+
+DESIGNS = [
+    {'id': 'liquid-glass', 'name': 'Liquid Glass', 'desc': 'Стекло, блики и мягкие тени'},
+    {'id': 'material-you', 'name': 'Material You', 'desc': 'Тональные поверхности и акцентный контур'},
+    {'id': 'apple-aqua', 'name': 'Apple Aqua', 'desc': 'Глянцевые капсулы и голубая кромка'},
+    {'id': 'monochrome', 'name': 'Монохром', 'desc': 'Чёрно-белый минимализм без цвета'},
+]
+DESIGN_IDS = {d['id'] for d in DESIGNS}
+
+ACCENT_PRESETS = [
+    {'name': 'Catppuccin · синий', 'color': '#89b4fa'},
+    {'name': 'Catppuccin · лаванда', 'color': '#b4befe'},
+    {'name': 'Catppuccin · мокко', 'color': '#cba6f7'},
+    {'name': 'Catppuccin · розовый', 'color': '#f5c2e7'},
+    {'name': 'Catppuccin · красный', 'color': '#f38ba8'},
+    {'name': 'Catppuccin · персик', 'color': '#fab387'},
+    {'name': 'Catppuccin · жёлтый', 'color': '#f9e2af'},
+    {'name': 'Catppuccin · зелёный', 'color': '#a6e3a1'},
+    {'name': 'Catppuccin · бирюза', 'color': '#94e2d5'},
+    {'name': 'Catppuccin · небо', 'color': '#74c7ec'},
+    {'name': 'Nord · лёд', 'color': '#88c0d0'},
+    {'name': 'Nord · синий', 'color': '#81a1c1'},
+    {'name': 'Nord · фиолет', 'color': '#b48ead'},
+    {'name': 'Nord · зелень', 'color': '#a3be8c'},
+    {'name': 'Nord · песок', 'color': '#ebcb8b'},
+    {'name': 'Gruvbox · жёлтый', 'color': '#fabd2f'},
+    {'name': 'Gruvbox · оранж', 'color': '#fe8019'},
+    {'name': 'Gruvbox · лайм', 'color': '#b8bb26'},
+    {'name': 'Gruvbox · аква', 'color': '#8ec07c'},
+    {'name': 'Gruvbox · синий', 'color': '#83a598'},
+    {'name': 'Tokyo Night · синий', 'color': '#7aa2f7'},
+    {'name': 'Tokyo Night · фиолет', 'color': '#bb9af7'},
+    {'name': 'Tokyo Night · циан', 'color': '#7dcfff'},
+    {'name': 'Tokyo Night · зелёный', 'color': '#9ece6a'},
+    {'name': 'Material You · индиго', 'color': '#b4c5ff'},
+    {'name': 'Material You · аметист', 'color': '#d0bcff'},
+    {'name': 'Material You · роза', 'color': '#efb8c8'},
+    {'name': 'Material You · коралл', 'color': '#ffb4a8'},
+    {'name': 'Material You · мята', 'color': '#a8dab5'},
+    {'name': 'Material You · лазурь', 'color': '#7bd0eb'},
+    {'name': 'Apple Aqua · синий', 'color': '#0a84ff'},
+    {'name': 'Apple Aqua · циан', 'color': '#5ac8fa'},
+    {'name': 'Apple Aqua · зелёный', 'color': '#30d158'},
+    {'name': 'Apple Aqua · оранж', 'color': '#ff9f0a'},
+    {'name': 'Apple Aqua · розовый', 'color': '#ff375f'},
+    {'name': 'Apple Aqua · фиолет', 'color': '#bf5af2'},
+    {'name': 'Монохром · белый', 'color': '#e6e8ee'},
+    {'name': 'Монохром · серый', 'color': '#9aa3bf'},
+]
+
+WAYBAR_MODULES = [
+    ('left', 'Слева', [
+        ('custom/launcher', '✦ Spotlight'),
+        ('custom/win-1', 'Активное окно'),
+        ('custom/win-2', 'Окно 2'),
+        ('custom/win-3', 'Окно 3'),
+        ('custom/win-more', 'Стрелка «ещё окна»'),
+        ('custom/stats', 'Статистика CPU · RAM · диск'),
+    ]),
+    ('center', 'Центр', [
+        ('custom/canvas', 'Координаты и зум холста'),
+        ('custom/home', 'Кнопка «0,0»'),
+        ('custom/bookmark-1', 'Закладка 1'),
+        ('custom/bookmark-2', 'Закладка 2'),
+        ('custom/bookmark-3', 'Закладка 3'),
+        ('custom/bookmark-4', 'Закладка 4'),
+    ]),
+    ('right', 'Справа', [
+        ('custom/clock', 'Часы и дата'),
+        ('custom/screenshot', 'Скриншот'),
+        ('custom/wallpaper', 'Меню обоев'),
+        ('custom/dnd', 'Не беспокоить'),
+        ('custom/weather', 'Погода'),
+        ('network', 'Сеть · Wi-Fi'),
+        ('custom/bluetooth', 'Bluetooth'),
+        ('tray', 'Системный трей'),
+        ('custom/layout', 'Раскладка ru/us'),
+        ('custom/music', 'Значок мелодии'),
+        ('custom/settings', 'Настройки'),
+    ]),
+]
+WAYBAR_MODULE_IDS = {m for _, _, items in WAYBAR_MODULES for m, _ in items}
+
+CAPSULE_SELECTORS = [
+    '#custom-launcher', '#custom-win-1', '#custom-win-2', '#custom-win-3',
+    '#custom-win-more', '#custom-stats', '#group-center-nav', '#custom-clock',
+    '#custom-screenshot', '#custom-wallpaper', '#custom-dnd', '#custom-weather',
+    '#custom-music', '#network', '#custom-bluetooth', '#tray', '#custom-layout',
+    '#custom-settings',
+]
 
 # ---------------------------------------------------------------------------
 #  утилиты
@@ -4012,6 +4509,129 @@ def valid_hex(c):
 def rgba(c, alpha):
     r, g, b = hex_to_rgb(c)
     return f'rgba({r}, {g}, {b}, {alpha})'
+
+
+def mix_hex(c1, c2, ratio):
+    r1, g1, b1 = hex_to_rgb(c1)
+    r2, g2, b2 = hex_to_rgb(c2)
+    r = round(r1 * (1 - ratio) + r2 * ratio)
+    g = round(g1 * (1 - ratio) + g2 * ratio)
+    b = round(b1 * (1 - ratio) + b2 * ratio)
+    return f'#{max(0, min(255, r)):02x}{max(0, min(255, g)):02x}{max(0, min(255, b)):02x}'
+
+
+def effective_accent(a):
+    """Цвет акцента с учётом дизайна (монохром игнорирует цветной акцент)."""
+    if a.get('design') == 'monochrome':
+        return '#e6e8ee'
+    return a['accent']
+
+
+def design_css(a):
+    """Дополнительные правила Waybar для выбранного дизайна."""
+    design = a.get('design', 'liquid-glass')
+    acc = effective_accent(a)
+    alpha = float(a.get('glass_alpha', 0.42))
+    caps = ',\n'.join(CAPSULE_SELECTORS)
+    if design == 'liquid-glass':
+        return ''
+
+    if design == 'material-you':
+        surface = mix_hex('#121424', acc, 0.16)
+        return f'''/* ---------- Дизайн: Material You ---------- */
+{caps} {{
+  background-color: {rgba(surface, alpha)};
+  background-image: none;
+  border: 1px solid {rgba(acc, 0.32)};
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34),
+              inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}}
+#custom-win-1.focused,
+#custom-win-more.open {{
+  background-color: {rgba(acc, 0.28)};
+  border-color: {rgba(acc, 0.92)};
+}}
+#custom-music.playing {{ color: {acc}; }}
+#custom-canvas.overview {{ background-color: {rgba(acc, 0.28)}; }}
+tooltip {{
+  background-color: {rgba(surface, 0.97)};
+  background-image: none;
+  border: 1px solid {rgba(acc, 0.34)};
+  border-radius: 16px;
+}}
+'''
+
+    if design == 'apple-aqua':
+        surface = mix_hex('#0b2a45', acc, 0.12)
+        return f'''/* ---------- Дизайн: Apple Aqua ---------- */
+{caps} {{
+  background-color: {rgba(surface, alpha)};
+  background-image: linear-gradient(180deg,
+      rgba(255, 255, 255, 0.52) 0%,
+      rgba(255, 255, 255, 0.18) 40%,
+      rgba(255, 255, 255, 0.05) 54%,
+      rgba(190, 230, 255, 0.18) 100%);
+  border: 1px solid rgba(205, 238, 255, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78),
+              inset 0 -1px 0 rgba(140, 210, 255, 0.28),
+              inset 0 0 16px rgba(180, 225, 255, 0.10),
+              0 8px 22px rgba(0, 0, 0, 0.38);
+}}
+#custom-win-1.focused,
+#custom-win-more.open {{
+  border-color: rgba(220, 245, 255, 0.72);
+  background-color: {rgba(acc, 0.22)};
+}}
+#custom-music.playing {{ color: {acc}; }}
+tooltip {{
+  background-color: {rgba(surface, 0.97)};
+  background-image: linear-gradient(180deg,
+      rgba(255, 255, 255, 0.36) 0%,
+      rgba(255, 255, 255, 0.08) 50%,
+      rgba(190, 230, 255, 0.12) 100%);
+  border: 1px solid rgba(205, 238, 255, 0.5);
+  border-radius: 16px;
+}}
+'''
+
+    if design == 'monochrome':
+        return f'''/* ---------- Дизайн: Монохром ---------- */
+{caps} {{
+  background-color: {rgba('#121316', alpha)};
+  background-image: none;
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  box-shadow: none;
+}}
+* {{ text-shadow: none; }}
+#custom-win-1.focused,
+#custom-win-more.open {{
+  background-color: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.45);
+}}
+#custom-launcher, #custom-win-1, #custom-clock {{ color: #ffffff; }}
+#custom-win-2, #custom-win-3, #custom-win-more, #custom-stats, #custom-home,
+#custom-bookmark-1, #custom-bookmark-2, #custom-bookmark-3, #custom-bookmark-4,
+#custom-canvas, #custom-weather, #custom-music, #network, #custom-bluetooth,
+#custom-layout {{ color: #c9ccd2; }}
+#custom-music.playing {{ color: #ffffff; }}
+#custom-launcher:hover, #custom-win-1:hover, #custom-win-2:hover,
+#custom-win-3:hover, #custom-win-more:hover, #custom-stats:hover,
+#custom-clock:hover, #custom-screenshot:hover, #custom-wallpaper:hover,
+#custom-dnd:hover, #custom-settings:hover, #custom-layout:hover,
+#custom-music:hover, #network:hover, #custom-bluetooth:hover {{
+  background-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}}
+tooltip {{
+  background-color: rgba(18, 19, 22, 0.97);
+  background-image: none;
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  border-radius: 16px;
+  box-shadow: none;
+}}
+'''
+
+    return ''
 
 
 # ---------------------------------------------------------------------------
@@ -4145,14 +4765,20 @@ def load_appearance():
             a.update({k: data[k] for k in a if k in data})
     except Exception:  # noqa: BLE001
         pass
+    if a.get('design') not in DESIGN_IDS:
+        a['design'] = DEFAULT_APPEARANCE['design']
     if not valid_hex(a.get('accent')):
         a['accent'] = DEFAULT_APPEARANCE['accent']
     try:
-        a['glass_alpha'] = max(0.10, min(0.95, float(a['glass_alpha'])))
-        a['bar_radius'] = int(a['bar_radius'])
+        a['glass_alpha'] = round(max(0.10, min(0.95, float(a['glass_alpha']))), 2)
+        a['bar_radius'] = max(0, min(999, int(a['bar_radius'])))
         a['bar_height'] = max(32, min(64, int(a['bar_height'])))
     except Exception:  # noqa: BLE001
         a.update(DEFAULT_APPEARANCE)
+    hm = a.get('hidden_modules')
+    if not isinstance(hm, list):
+        hm = []
+    a['hidden_modules'] = sorted({m for m in hm if isinstance(m, str) and m in WAYBAR_MODULE_IDS})
     return a
 
 
@@ -4160,36 +4786,89 @@ def save_appearance(a):
     APPEARANCE_FILE.write_text(json.dumps(a, ensure_ascii=False, indent=2))
 
 
+def update_fuzzel_colors(ini, hx):
+    """Обновляет цвета accent в секции [colors] fuzzel.ini, не трогая [main] prompt."""
+    out = []
+    in_colors = False
+    for line in ini.splitlines():
+        stripped = line.strip()
+        if stripped.startswith('[') and stripped.endswith(']'):
+            in_colors = stripped.lower() == '[colors]'
+            out.append(line)
+            continue
+        if in_colors:
+            if re.match(r'^prompt\s*=', line):
+                line = f'prompt={hx}ff'
+            elif re.match(r'^match\s*=', line):
+                line = f'match={hx}ff'
+            elif re.match(r'^selection\s*=', line):
+                line = f'selection={hx}40'
+            elif re.match(r'^border\s*=', line):
+                line = f'border={hx}59'
+        out.append(line)
+    return '\n'.join(out) + ('\n' if ini.endswith('\n') else '')
+
+
 def render_waybar():
-    """Перерисовать style.css из шаблона и обновить высоту бара/акцент fuzzel."""
+    """Перерисовать style.css из шаблона, обновить модули/высоту бара и акцент fuzzel."""
     a = load_appearance()
+    effective = effective_accent(a)
     try:
         tpl = WAYBAR_TPL.read_text()
     except OSError:
         tpl = WAYBAR_CSS.read_text()
     css = tpl
-    css = css.replace('__ACCENT_A_28__', rgba(a['accent'], 0.28))
-    css = css.replace('__ACCENT_A_92__', rgba(a['accent'], 0.92))
-    css = css.replace('__ACCENT__', a['accent'])
+    css = css.replace('__ACCENT_A_28__', rgba(effective, 0.28))
+    css = css.replace('__ACCENT_A_92__', rgba(effective, 0.92))
+    css = css.replace('__ACCENT__', effective)
     css = css.replace('__GLASS_BG__', rgba('#121424', a['glass_alpha']))
     rad = '999px' if a['bar_radius'] >= 999 else f"{int(a['bar_radius'])}px"
     css = css.replace('__BAR_RADIUS__', rad)
+    css = css.replace('__DESIGN_OVERRIDES__', design_css(a))
+    hidden = set(a.get('hidden_modules') or [])
+    center_items = next(items for g, _t, items in WAYBAR_MODULES if g == 'center')
+    if not any(mod not in hidden for mod, _label in center_items):
+        # если все центральные модули скрыты — не рисуем пустую капсулу-«дырку»
+        css += """
+/* пустой центр: убираем капсулу, чтобы не оставалось дырки */
+.modules-center {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+  min-height: 0;
+}
+"""
     WAYBAR_CSS.write_text(css)
 
     try:
         cfg = WAYBAR_CFG.read_text()
         cfg = re.sub(r'("height"\s*:\s*)\d+', lambda m: m.group(1) + str(int(a['bar_height'])), cfg, count=1)
+        groups = {
+            g: [mod for mod, _label in items if mod not in hidden]
+            for g, _title, items in WAYBAR_MODULES
+        }
+        center_group = json.dumps(groups['center'], ensure_ascii=False)
+        cfg = re.sub(r'("group/center-nav"\s*:\s*\{[^}]*?"modules"\s*:\s*)\[[^\]]*\]',
+                     lambda m: m.group(1) + center_group, cfg, count=1, flags=re.S)
+        row = list(groups['left'])
+        if groups['center']:
+            row.append('group/center-nav')
+        row.extend(groups['right'])
+        cfg = re.sub(r'("modules-left"\s*:\s*)\[[^\]]*\]', lambda m: m.group(1) + '[]', cfg, count=1)
+        cfg = re.sub(r'("modules-right"\s*:\s*)\[[^\]]*\]', lambda m: m.group(1) + '[]', cfg, count=1)
+        cfg = re.sub(r'("modules-center"\s*:\s*)\[[^\]]*\]',
+                     lambda m: m.group(1) + json.dumps(row, ensure_ascii=False), cfg, count=1)
         WAYBAR_CFG.write_text(cfg)
     except OSError:
         pass
 
     try:
         ini = FUZZEL_INI.read_text()
-        hx = a['accent'].lstrip('#')
-        ini = re.sub(r'(?m)^(prompt|match)=.*$', lambda m: f'{m.group(1)}={hx}ff', ini)
-        ini = re.sub(r'(?m)^selection=.*$', f'selection={hx}40', ini)
-        ini = re.sub(r'(?m)^border=.*$', f'border={hx}59', ini)
-        FUZZEL_INI.write_text(ini)
+        hx = effective.lstrip('#')
+        FUZZEL_INI.write_text(update_fuzzel_colors(ini, hx))
     except OSError:
         pass
 
@@ -4259,14 +4938,28 @@ def set_wm(p):
 
 def set_waybar(p):
     a = load_appearance()
+    if 'design' in p and p['design'] in DESIGN_IDS:
+        a['design'] = p['design']
     if 'accent' in p and valid_hex(str(p['accent'])):
         a['accent'] = str(p['accent'])
     if 'glass_alpha' in p:
         a['glass_alpha'] = round(max(0.10, min(0.95, float(p['glass_alpha']))), 2)
     if 'bar_radius' in p:
-        a['bar_radius'] = max(12, min(999, int(p['bar_radius'])))
+        a['bar_radius'] = max(0, min(999, int(p['bar_radius'])))
     if 'bar_height' in p:
         a['bar_height'] = max(32, min(64, int(p['bar_height'])))
+    hidden = set(a.get('hidden_modules') or [])
+    if 'hidden_modules' in p and isinstance(p['hidden_modules'], list):
+        hidden = {m for m in p['hidden_modules'] if isinstance(m, str) and m in WAYBAR_MODULE_IDS}
+    if 'toggle_module' in p and p['toggle_module'] in WAYBAR_MODULE_IDS:
+        mod = p['toggle_module']
+        if mod in hidden:
+            hidden.discard(mod)
+        else:
+            hidden.add(mod)
+    if p.get('show_all_modules'):
+        hidden = set()
+    a['hidden_modules'] = sorted(hidden)
     save_appearance(a)
     render_waybar()
     err = restart_waybar()
@@ -4274,6 +4967,101 @@ def set_waybar(p):
         return {'ok': False, 'error': err}
     time.sleep(0.6)
     return {'ok': True}
+
+
+def ini_set_key(path, section, key, value):
+    """Аккуратно ставит key=value в секцию INI-файла, сохраняя остальные параметры."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = path.read_text() if path.exists() else ''
+    lines = text.splitlines()
+    sec_re = re.compile(r'^\s*\[(.+?)\]\s*$')
+    key_re = re.compile(r'^\s*' + re.escape(key) + r'\s*=')
+    out = []
+    in_sec = False
+    found_sec = False
+    found_key = False
+    for line in lines:
+        m = sec_re.match(line)
+        if m:
+            if in_sec and not found_key:
+                out.append(f'{key}={value}')
+                found_key = True
+            in_sec = m.group(1).strip() == section
+            if in_sec:
+                found_sec = True
+            out.append(line)
+            continue
+        if in_sec:
+            if key_re.match(line):
+                out.append(f'{key}={value}')
+                found_key = True
+            else:
+                out.append(line)
+            continue
+        out.append(line)
+    if in_sec and not found_key:
+        out.append(f'{key}={value}')
+    if not found_sec:
+        if out and out[-1].strip():
+            out.append('')
+        out.append(f'[{section}]')
+        out.append(f'{key}={value}')
+    path.write_text('\n'.join(out).rstrip('\n') + '\n')
+
+
+def dark_everywhere():
+    """Включает тёмную тему везде, где это можно сделать из пользовательской сессии."""
+    applied = []
+
+    if shutil.which('gsettings'):
+        rc, _, _ = run(['gsettings', 'set', 'org.gnome.desktop.interface', 'gtk-theme', 'Adwaita-dark'], timeout=5)
+        if rc == 0:
+            applied.append('GTK · Adwaita-dark')
+        rc, _, _ = run(['gsettings', 'set', 'org.gnome.desktop.interface', 'color-scheme', 'prefer-dark'], timeout=5)
+        if rc == 0:
+            applied.append('XDG/GNOME · prefer-dark')
+
+    for rel, extra in (
+        ('.config/gtk-3.0/settings.ini', [('gtk-theme-name', 'Adwaita-dark')]),
+        ('.config/gtk-4.0/settings.ini', [('gtk-theme-name', 'Adwaita-dark')]),
+    ):
+        try:
+            ini_set_key(HOME / rel, 'Settings', 'gtk-application-prefer-dark-theme', '1')
+            for k, v in extra:
+                ini_set_key(HOME / rel, 'Settings', k, v)
+            applied.append(rel)
+        except Exception:  # noqa: BLE001
+            pass
+
+    try:
+        t = read_driftwm_cfg()
+        t = toml_set_section(t, 'env', 'GTK_THEME', 'Adwaita:dark')
+        t = toml_set_section(t, 'env', 'QT_QPA_PLATFORMTHEME', 'generic')
+        t = toml_set_section(t, 'env', 'QT_STYLE_OVERRIDE', 'Fusion')
+        write_driftwm_cfg(t)
+        reload_driftwm()
+        applied.append('driftwm env · GTK dark / Qt Fusion')
+    except Exception:  # noqa: BLE001
+        pass
+
+    if shutil.which('plasma-apply-colorscheme'):
+        rc, _, _ = run(['plasma-apply-colorscheme', 'BreezeDark'], timeout=10)
+        if rc == 0:
+            applied.append('KDE Plasma · BreezeDark')
+    else:
+        kc = shutil.which('kwriteconfig6') or shutil.which('kwriteconfig5')
+        if kc:
+            rc, _, _ = run([kc, '--file', 'kdeglobals', '--group', 'General', '--key', 'ColorScheme', 'BreezeDark'], timeout=6)
+            if rc == 0:
+                applied.append('KDE · kdeglobals BreezeDark')
+
+    if not applied:
+        return {'ok': False, 'error': 'Не удалось применить тёмную тему: нет подходящих инструментов'}
+    return {
+        'ok': True,
+        'message': 'Тёмная тема включена: ' + ', '.join(applied) + '. Новым приложениям может понадобиться перезапуск.',
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -4825,6 +5613,8 @@ def system_state():
 
 def system_action(p):
     act = p.get('action')
+    if act == 'dark_all':
+        return dark_everywhere()
     if act == 'restart_bar':
         err = restart_waybar()
         return {'ok': err is None, 'error': err}
@@ -4862,10 +5652,17 @@ def full_state():
         wb = load_appearance()
     except Exception:  # noqa: BLE001
         wb = dict(DEFAULT_APPEARANCE)
+    wb_state = dict(wb)
+    wb_state['effective_accent'] = effective_accent(wb)
     return {
         'ok': True,
-        'waybar': wb,
+        'waybar': wb_state,
+        'designs': DESIGNS,
         'accentPresets': ACCENT_PRESETS,
+        'waybarModules': [
+            {'group': g, 'title': title, 'items': [{'id': mod, 'label': label} for mod, label in items]}
+            for g, title, items in WAYBAR_MODULES
+        ],
         'wm': wm,
         'wallpaper': wallpaper_state(),
         'displays': displays_state(),
@@ -4887,6 +5684,8 @@ def dispatch(req):
             return set_wm(req)
         if cmd == 'set_waybar':
             return set_waybar(req)
+        if cmd == 'dark_all':
+            return dark_everywhere()
         if cmd == 'wallpaper_set':
             return wallpaper_set(req.get('file'))
         if cmd == 'wallpaper_pick':
@@ -5061,7 +5860,16 @@ write_file "$HOME/.local/share/driftwm-settings/index.html" 644 <<'EOF_APP_HTML'
       <!-- Внешний вид -->
       <section class="page" data-page="appearance">
         <div class="card">
-          <div class="card-head"><h2>Акцентный цвет</h2><span class="muted">цвет стекла, закладок и лаунчера</span></div>
+          <div class="card-head"><h2>Дизайн</h2><span class="muted">стиль панели, всплывающих меню и кнопок</span></div>
+          <div class="design-grid" id="design-grid"></div>
+          <div class="row">
+            <div class="row-label"><b>Тёмная тема везде</b><span>GTK, GNOME/XDG, KDE Plasma (если есть), driftwm и панель</span></div>
+            <div class="row-ctl"><button class="btn" id="btn-dark-all">󰒓 Тёмная тема везде</button></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Акцентный цвет</h2><span class="muted">расцветки и свой цвет</span></div>
           <div class="swatches" id="swatches"></div>
           <div class="row">
             <div class="row-label"><b>Свой цвет</b><span>HEX, например #89b4fa</span></div>
@@ -5119,19 +5927,32 @@ write_file "$HOME/.local/share/driftwm-settings/index.html" 644 <<'EOF_APP_HTML'
         </div>
 
         <div class="card">
-          <div class="card-head"><h2>Верхняя панель</h2><span class="muted">Liquid Glass · Waybar</span></div>
+          <div class="card-head"><h2>Верхняя панель</h2><span class="muted">Waybar · дизайн, форма и размеры</span></div>
+          <div class="row">
+            <div class="row-label"><b>Форма капсул</b><span>пилюля, скругления или квадраты</span></div>
+            <div class="row-ctl shape-btns">
+              <button class="btn small shape-btn" data-shape="pill">Пилюля</button>
+              <button class="btn small shape-btn" data-shape="round">Скруглённые</button>
+              <button class="btn small shape-btn" data-shape="square">Квадраты</button>
+            </div>
+          </div>
           <div class="row">
             <div class="row-label"><b>Прозрачность стекла</b><span>фон капсул панели</span></div>
             <div class="row-ctl"><input type="range" id="wb-alpha" min="0.1" max="0.95" step="0.01"><span class="val" id="v-wb-alpha"></span></div>
           </div>
           <div class="row">
-            <div class="row-label"><b>Скругление капсул</b><span>999 = пилюля</span></div>
-            <div class="row-ctl"><input type="range" id="wb-radius" min="14" max="999" step="1"><span class="val" id="v-wb-radius"></span></div>
+            <div class="row-label"><b>Скругление капсул</b><span>999 = пилюля, 0 = квадраты</span></div>
+            <div class="row-ctl"><input type="range" id="wb-radius" min="0" max="999" step="1"><span class="val" id="v-wb-radius"></span></div>
           </div>
           <div class="row">
             <div class="row-label"><b>Высота панели</b><span>px</span></div>
             <div class="row-ctl"><input type="range" id="wb-height" min="32" max="60" step="1"><span class="val" id="v-wb-height"></span></div>
           </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Элементы панели</h2><span class="muted">любой модуль можно скрыть и вернуть</span><button class="btn small ghost" id="modules-reset">Показать все</button></div>
+          <div id="module-groups"></div>
         </div>
       </section>
 
@@ -5486,6 +6307,64 @@ input[type="color"] {
   border: none; border-radius: 10px; background: transparent; cursor: pointer; padding: 0;
 }
 
+/* выбор дизайна */
+.design-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 10px; padding: 4px 2px 10px 2px; }
+.design-card {
+  cursor: pointer; border-radius: 16px; padding: 10px 12px 11px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line);
+  transition: transform 0.12s, border-color 0.12s, background 0.12s;
+}
+.design-card:hover { transform: translateY(-1px); border-color: var(--line-hi); background: rgba(255, 255, 255, 0.07); }
+.design-card.active {
+  border-color: var(--accent);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.02));
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.d-preview {
+  height: 36px; border-radius: 12px; margin-bottom: 8px;
+  display: flex; align-items: center; gap: 5px; padding: 0 8px;
+  background: rgba(0, 0, 0, 0.25); border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.d-preview i { display: block; height: 16px; border-radius: 999px; flex: 1; }
+.d-liquid-glass .d-preview {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.25), rgba(120, 160, 255, 0.15)), rgba(18, 20, 36, 0.85);
+}
+.d-liquid-glass i { background: rgba(255, 255, 255, 0.35); border: 1px solid rgba(255, 255, 255, 0.35); }
+.d-material-you .d-preview { background: rgba(180, 197, 255, 0.25); border-color: rgba(180, 197, 255, 0.45); border-radius: 14px; }
+.d-material-you i { background: rgba(180, 197, 255, 0.5); border-radius: 8px; }
+.d-apple-aqua .d-preview {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.55), rgba(90, 200, 250, 0.25)), rgba(11, 42, 69, 0.9);
+  border-color: rgba(205, 238, 255, 0.55);
+}
+.d-apple-aqua i { background: rgba(255, 255, 255, 0.6); border: 1px solid rgba(255, 255, 255, 0.7); }
+.d-monochrome .d-preview { background: rgba(18, 19, 22, 0.9); border-color: rgba(255, 255, 255, 0.2); }
+.d-monochrome i { background: rgba(255, 255, 255, 0.35); border-radius: 4px; }
+.d-name { font-size: 13px; font-weight: 800; }
+.d-desc { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.35; }
+
+/* форма и элементы панели */
+.shape-btns { flex-wrap: wrap; }
+.shape-btn.active { background: var(--accent-soft); border-color: var(--accent); color: #fff; }
+.module-group { margin-top: 10px; }
+.module-group:first-child { margin-top: 2px; }
+.module-group-title {
+  font-size: 11px; color: var(--muted); font-weight: 700; letter-spacing: 0.5px;
+  margin: 6px 2px 6px; text-transform: uppercase;
+}
+.module-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 8px; }
+.module-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 10px; border-radius: 13px;
+  background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.module-item.off { opacity: 0.55; }
+.module-item .mlabel { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.module-item .mlabel b { font-size: 12px; font-weight: 600; }
+.module-item .mcode {
+  font-size: 10px; color: var(--muted); font-family: "JetBrainsMono Nerd Font", monospace;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
 /* галерея обоев */
 .wall-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 10px; padding: 6px 2px 12px 2px; }
 .wall-item {
@@ -5596,7 +6475,7 @@ write_file "$HOME/.local/share/driftwm-settings/app.js" 644 <<'EOF_APP_JS'
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   const PAGES = {
-    appearance: ['Внешний вид', 'Обои, акцент, стекло и окна'],
+    appearance: ['Внешний вид', 'Дизайн, обои, акцент, панель и окна'],
     display: ['Экран', 'Разрешение, частота обновления и масштаб'],
     wifi: ['Wi-Fi и сеть', 'Беспроводные сети и проводное подключение'],
     bluetooth: ['Bluetooth', 'Адаптер и устройства'],
@@ -5694,15 +6573,30 @@ write_file "$HOME/.local/share/driftwm-settings/app.js" 644 <<'EOF_APP_JS'
   function closeModal() { $('#modal').classList.add('hidden'); modalCb = null; }
 
   /* ---------- рендер: внешний вид ---------- */
+  const fmtRadius = (v) => (v >= 999 ? 'пилюля' : (v === 0 ? 'квадраты' : v + ' px'));
+
   function renderAppearance() {
     const wb = S.waybar, wm = S.wm, wp = S.wallpaper;
-    applyAccentVars(wb.accent);
+    applyAccentVars(wb.effective_accent || wb.accent);
     $('#accent-hex').textContent = wb.accent;
     $('#accent-custom').value = wb.accent;
 
+    const dg = $('#design-grid');
+    if (dg) {
+      dg.innerHTML = (S.designs || []).map((d) =>
+        `<div class="design-card${wb.design === d.id ? ' active' : ''}" data-design="${esc(d.id)}">
+          <div class="d-preview d-${esc(d.id)}"><i></i><i></i><i></i></div>
+          <div class="d-name">${esc(d.name)}</div>
+          <div class="d-desc">${esc(d.desc)}</div>
+        </div>`).join('');
+    }
+
     const sw = $('#swatches');
-    sw.innerHTML = (S.accentPresets || []).map((c) =>
-      `<div class="swatch${c.toLowerCase() === wb.accent.toLowerCase() ? ' active' : ''}" data-color="${esc(c)}" style="background:${esc(c)}" title="${esc(c)}"></div>`).join('');
+    sw.innerHTML = (S.accentPresets || []).map((p) => {
+      const color = typeof p === 'string' ? p : p.color;
+      const name = typeof p === 'string' ? p : (p.name || p.color);
+      return `<div class="swatch${color.toLowerCase() === wb.accent.toLowerCase() ? ' active' : ''}" data-color="${esc(color)}" style="background:${esc(color)}" title="${esc(name)} · ${esc(color)}"></div>`;
+    }).join('');
 
     // обои
     const cur = wp.file ? wp.file.split('/').pop() : '—';
@@ -5730,8 +6624,29 @@ write_file "$HOME/.local/share/driftwm-settings/app.js" 644 <<'EOF_APP_JS'
 
     // панель
     setRange($('#wb-alpha'), wb.glass_alpha); $('#v-wb-alpha').textContent = Math.round(wb.glass_alpha * 100) + '%';
-    setRange($('#wb-radius'), wb.bar_radius); $('#v-wb-radius').textContent = wb.bar_radius >= 999 ? 'пилюля' : wb.bar_radius + ' px';
+    setRange($('#wb-radius'), wb.bar_radius); $('#v-wb-radius').textContent = fmtRadius(wb.bar_radius);
     setRange($('#wb-height'), wb.bar_height); $('#v-wb-height').textContent = wb.bar_height + ' px';
+    $$('.shape-btn').forEach((b) => {
+      const sh = b.dataset.shape;
+      const on = sh === 'pill' ? wb.bar_radius >= 999 : (sh === 'square' ? wb.bar_radius === 0 : (wb.bar_radius > 0 && wb.bar_radius < 120));
+      b.classList.toggle('active', on);
+    });
+
+    const mg = $('#module-groups');
+    if (mg) {
+      const hidden = new Set(wb.hidden_modules || []);
+      mg.innerHTML = (S.waybarModules || []).map((g) => `
+        <div class="module-group">
+          <div class="module-group-title">${esc(g.title)}</div>
+          <div class="module-grid">${(g.items || []).map((m) => {
+            const off = hidden.has(m.id);
+            return `<div class="module-item${off ? ' off' : ''}">
+              <div class="mlabel"><b>${esc(m.label)}</b><span class="mcode">${esc(m.id)}</span></div>
+              <label class="switch"><input type="checkbox" data-module="${esc(m.id)}"${off ? '' : ' checked'}><span></span></label>
+            </div>`;
+          }).join('')}</div>
+        </div>`).join('');
+    }
   }
 
   /* ---------- рендер: экран ---------- */
@@ -6040,6 +6955,19 @@ write_file "$HOME/.local/share/driftwm-settings/app.js" 644 <<'EOF_APP_JS'
     $('#btn-refresh').addEventListener('click', async () => { await refresh(false); toast('Состояние обновлено'); });
     $('#btn-close').addEventListener('click', () => { call('quit'); });
 
+    // дизайн и тёмная тема
+    $('#design-grid').addEventListener('click', async (e) => {
+      const c = e.target.closest('.design-card');
+      if (!c) return;
+      await act('set_waybar', { design: c.dataset.design });
+      await refresh();
+    });
+    $('#btn-dark-all').addEventListener('click', async () => {
+      const r = await call('dark_all');
+      if (r && r.ok) toast(r.message || 'Тёмная тема включена');
+      else toast((r && r.error) || 'Не удалось применить тёмную тему', true);
+    });
+
     // акцент
     $('#swatches').addEventListener('click', async (e) => {
       const sw = e.target.closest('.swatch');
@@ -6073,8 +7001,27 @@ write_file "$HOME/.local/share/driftwm-settings/app.js" 644 <<'EOF_APP_JS'
 
     // панель
     bindRange($('#wb-alpha'), $('#v-wb-alpha'), (v) => Math.round(v * 100) + '%', 'set_waybar', 'glass_alpha', false);
-    bindRange($('#wb-radius'), $('#v-wb-radius'), (v) => v >= 999 ? 'пилюля' : v + ' px', 'set_waybar', 'bar_radius', true);
+    bindRange($('#wb-radius'), $('#v-wb-radius'), fmtRadius, 'set_waybar', 'bar_radius', true);
     bindRange($('#wb-height'), $('#v-wb-height'), (v) => v + ' px', 'set_waybar', 'bar_height', true);
+    $$('.shape-btn').forEach((b) => b.addEventListener('click', async () => {
+      const sh = b.dataset.shape;
+      const r = sh === 'pill' ? 999 : (sh === 'square' ? 0 : 18);
+      await act('set_waybar', { bar_radius: r });
+      await refresh();
+    }));
+    $('#module-groups').addEventListener('change', async (e) => {
+      const cb = e.target.closest('input[data-module]');
+      if (!cb) return;
+      const hidden = new Set((S.waybar && S.waybar.hidden_modules) || []);
+      if (cb.checked) hidden.delete(cb.dataset.module); else hidden.add(cb.dataset.module);
+      await act('set_waybar', { hidden_modules: [...hidden] });
+      await refresh();
+    });
+    $('#modules-reset').addEventListener('click', async () => {
+      await act('set_waybar', { hidden_modules: [] });
+      await refresh();
+      toast('Все элементы панели возвращены');
+    });
 
     // экран
     $('#display-cards').addEventListener('change', (e) => {

@@ -1,11 +1,20 @@
-# driftloom — Liquid Glass дотфайлы для driftwm
+# driftloom 2.0 — дотфайлы для driftwm: Liquid Glass, Material You, Apple Aqua, Монохром
 
 Оформление рабочего окружения для Wayland-композитора **driftwm** (бесконечный холст,
-Arch Linux) в стиле Liquid Glass: плавающая верхняя панель Waybar из стеклянных капсул,
+Arch Linux): единая панель Waybar с четырьмя дизайнами и глубокой настройкой,
 Spotlight-лаунчер fuzzel, уведомления swaync, терминал kitty, обои (картинка или живое
-видео) и полноценное приложение настроек.
+видео), компактный плеер и полноценное приложение настроек.
 
 ![Рабочий стол](screenshots/desktop-liquid-glass-1920x1080.png)
+
+## Дизайны
+
+![Четыре дизайна панели](screenshots/themes-overview.png)
+
+Полные скриншоты 1920×1080: [Liquid Glass](screenshots/theme-liquid-glass-1920x1080.png) ·
+[Material You](screenshots/theme-material-you-1920x1080.png) ·
+[Apple Aqua](screenshots/theme-apple-aqua-1920x1080.png) ·
+[Монохром](screenshots/theme-monochrome-1920x1080.png).
 
 | Настройки — внешний вид | Настройки — экран |
 | --- | --- |
@@ -17,7 +26,7 @@ Spotlight-лаунчер fuzzel, уведомления swaync, терминал
 
 ## Возможности
 
-- **Верхняя панель Liquid Glass** (Waybar): слева — ✦ Spotlight, слот активного окна
+- **Верхняя панель** (Waybar) — единая компактная центрированная строка капсул: при скрытии любого модуля остальные сдвигаются без пустых «дырок»; ✦ Spotlight, слот активного окна
   (приложение + заголовок с ограничением ширины), ещё два открытых окна, стрелка «›»
   (поворачивается в «‹», когда открыта панель): вплотную под капсулой открывается
   выпадающая панель с окнами, не влезшими в панель (ширина по заголовкам, высота по числу окон),
@@ -31,13 +40,22 @@ Spotlight-лаунчер fuzzel, уведомления swaync, терминал
 - **Обои**: галерея `~/Pictures/wallpapers`, выбор картинки или живого видео
   (mp4/webm/mkv/mov/m4v/avi/gif → `mpvpaper`, картинки → `swaybg`), файловый диалог
   zenity; фон — только обои, без сетки и точек.
-- **Приложение «Настройки driftwm»** (GTK3 + WebKit2GTK, Liquid Glass): внешний вид
-  (акцент, обои, скругления/прозрачность/blur окон, панель), **экран
+- **Приложение «Настройки driftwm»** (GTK3 + WebKit2GTK): внешний вид, **экран
   (разрешение и частота из EDID монитора, свой режим с любыми разрешением/частотой
   и масштабом)**, Wi-Fi,
   Bluetooth, звук, уведомления, клавиатура, система.
-- **Liquid Glass**: waybar, swaync, fuzzel, kitty, окна driftwm (скругления 22 px,
-  blur, полупрозрачность, глянцевые кромки).
+- **Дизайны и тонкая настройка панели** (в «Настройки → Внешний вид»):
+  - 4 дизайна: **Liquid Glass**, **Material You**, **Apple Aqua**, **Монохром**;
+  - **38 готовых расцветок** (Catppuccin, Nord, Gruvbox, Tokyo Night, Material You, Apple Aqua, монохром) + свой цвет (HEX/палитра);
+  - форма капсул: **пилюля / скруглённые / квадраты** и плавное скругление;
+  - прозрачность стекла и высота панели;
+  - **скрытие и возврат любого элемента панели** (окна, статистика, центр, часы,
+    погода, сеть, Bluetooth, трей, раскладка, значок мелодии, настройки и т.д.);
+  - кнопка **«Тёмная тема везде»** — переводит GTK/GNOME/XDG, `settings.ini`,
+    driftwm (GTK dark / Qt Fusion) и KDE Plasma (где установлено) в тёмное оформление.
+- **Liquid Glass** (и выбранный дизайн): waybar, всплывающие панели окон/плеера,
+  swaync, fuzzel, kitty, окна driftwm (скругления 22 px, blur, полупрозрачность,
+  глянцевые кромки).
 - **Не конфликтует с KDE/Plasma**: можно держать оба окружения в одной системе,
   темы не перетекают ни в одну сторону (подробности ниже).
 
@@ -57,17 +75,19 @@ cd ~/driftloom
 bash setup_drift.sh
 ```
 
-Скрипт делает всё сам:
+Скрипт делает всё сам. Если нужные пакеты, `driftwm` и `mpvpaper` уже установлены,
+установка пропускается и скрипт сразу идёт дальше по шагам; если найден `driftwm` не
+версии `0.24.x`, выводится предупреждение.
 
-1. ставит пакеты pacman (`waybar fuzzel kitty swaync swaybg swaylock
+1. проверяет и при необходимости ставит пакеты pacman (`waybar fuzzel kitty swaync swaybg swaylock
    xwayland-satellite xdg-desktop-portal* grim slurp wl-clipboard cliphist playerctl
    brightnessctl networkmanager wireplumber pipewire pipewire-pulse polkit-gnome bluez
-   bluez-utils zenity mpv python-gobject webkit2gtk-4.1 edid-decode libdrm
+   bluez-utils zenity mpv python-gobject gtk-layer-shell webkit2gtk-4.1 v4l-utils libdrm
    ttf-jetbrains-mono-nerd inter-font adwaita-fonts adwaita-icon-theme jq librsvg
    libnotify curl base-devel git rust cargo pkgconf meson ninja libdisplay-info libinput
    libxkbcommon seatd mesa wayland wayland-protocols`);
 2. ставит из AUR `driftwm` и `mpvpaper` (через `paru`/`yay`, иначе `git clone` AUR +
-   `makepkg -si`);
+   `makepkg -si`), если их ещё нет;
 3. раскладывает конфиги в `~/.config/{driftwm,waybar,swaync,driftwm-shell}`,
    `~/.config/xdg-desktop-portal/driftwm-portals.conf`, скрипты в `~/.local/bin/driftwm-*`,
    приложение настроек в `~/.local/share/driftwm-settings/`, ярлык «Настройки driftwm»;
@@ -79,6 +99,28 @@ bash setup_drift.sh
 Флаги: `--no-packages` (только конфиги), `--no-services`, `--no-backup`,
 `--network-manager` (переключить сеть на NetworkManager, если она на `systemd-networkd`;
 по умолчанию скрипт её не трогает), `--dest DIR`, `--help`.
+
+## Обновление с предыдущей версии
+
+Если **driftloom** уже установлен (v1.0.x или более ранняя сборка 2.0):
+
+```bash
+cd ~/driftloom
+git pull --ff-only
+bash setup_drift.sh
+```
+
+- Перед обновлением **закройте окно «Настройки driftwm»**, если оно открыто (старый
+  процесс может перезаписать конфиг панели при смене темы). После обновления откройте
+  настройки заново.
+- `setup_drift.sh` сам увидит, что пакеты, `driftwm` и `mpvpaper` уже стоят, пропустит
+  pacman/AUR и дальше разложит новые конфиги, скрипты и приложение настроек.
+- Старые файлы сохраняются рядом как `*.bak.<дата>`; `appearance.json` и
+  `~/.config/driftwm-shell/wallpaper.conf` не затираются — ваши акцент, обои и
+  оформление остаются.
+- Если не хотите, чтобы скрипт трогал пакеты/сервисы: `bash setup_drift.sh --no-packages --no-services`.
+- После обновления перезапустите сессию driftwm (или Waybar) — появится единая строка
+  панели, новые дизайны и настройка модулей. Проверка конфига: `driftwm --check-config`.
 
 ### Запуск
 
@@ -120,10 +162,9 @@ driftwm сам запустит панель, уведомления и обои
 
 - Шестерёнка `⚙` в панели, капсула статистики, «Настройки driftwm» в Spotlight или
   `driftwm-settings-app` (можно `--page display|wifi|bluetooth|audio|notifications|keyboard|system`).
-- Что можно настроить: акцентный цвет, обои (картинка/видео/галерея),
-  скругление и прозрачность окон, blur, скорость анимаций, фокус за курсором, прилипание,
-  прозрачность/скругление/высота панели; **экран: разрешение, частота обновления (Гц) и
-  масштаб** (режимы берутся из EDID через `edid-decode`, плюс блок «Свой режим» для
+- Что можно настроить: **дизайн** (Liquid Glass / Material You / Apple Aqua / Монохром), **38 расцветок и свой цвет**, форма капсул (пилюля/скруглённые/квадраты), прозрачность и высота панели, **скрытие/возврат любого модуля панели**, обои (картинка/видео/галерея), кнопка **«Тёмная тема везде»** (GTK/GNOME/XDG/KDE),
+  скругление и прозрачность окон, blur, скорость анимаций, фокус за курсором, прилипание; **экран: разрешение, частота обновления (Гц) и
+  масштаб** (режимы берутся из EDID через `edid-decode` из `v4l-utils`, плюс блок «Свой режим» для
   любой частоты и масштаба, применяются сразу); Wi-Fi,
   Bluetooth, звук, уведомления, раскладка клавиатуры, сведения о системе.
 - Акцент и панель хранятся в `~/.config/driftwm-shell/appearance.json`; `style.css`
@@ -161,7 +202,7 @@ dotfiles/
   applications/driftwm-settings.desktop
   xdg-desktop-portal/driftwm-portals.conf
   wallpapers/drift-macos.svg
-screenshots/                    # как выглядит
+screenshots/                    # как выглядит: темы, панель, окно настроек, меню, обои
 DRIFTWM-QEMU.md                 # подробная шпаргалка: QEMU/GL, TTY, хоткеи, настройки, KDE
 ```
 
@@ -178,3 +219,183 @@ mpvpaper 1.9 · Arch Linux (ядро 7.x) в QEMU 11.2 (`virtio-vga-gl`, 1920×1
 
 Конфиги, скрипты и оформление — MIT (см. [LICENSE](LICENSE)).
 Сам композитор [driftwm](https://github.com/malbiruk/driftwm) — отдельный проект, GPL-3.0-or-later.
+
+---
+
+## English
+
+**driftloom 2.0** — desktop dotfiles for the [driftwm](https://github.com/malbiruk/driftwm)
+Wayland compositor (infinite canvas, Arch Linux): a single floating Waybar strip with
+four switchable designs, Spotlight launcher (fuzzel), swaync notifications, kitty
+terminal, picture or live-video wallpapers, a compact music player and a full settings app.
+
+### Designs
+
+![Theme overview](screenshots/themes-overview.png)
+
+Full-size 1920×1080 screenshots: [Liquid Glass](screenshots/theme-liquid-glass-1920x1080.png) ·
+[Material You](screenshots/theme-material-you-1920x1080.png) ·
+[Apple Aqua](screenshots/theme-apple-aqua-1920x1080.png) ·
+[Monochrome](screenshots/theme-monochrome-1920x1080.png).
+
+### Features
+
+- **Waybar panel** — one compact centred row of capsules: hiding any module shifts its
+  neighbours with no empty holes. Contains ✦ Spotlight, the active window (app + clipped
+  title), two more windows, the `›` overflow arrow (turns to `‹` while its dropdown is
+  open), CPU/RAM/disk stats, canvas navigation (`◎ x, y · N%`, `⌂ 0,0`, bookmarks 1–4),
+  clock with Russian date, screenshot, wallpaper menu, DND, weather, music-note icon
+  (opens a compact player with track, progress and prev / play-pause / next), network/Wi-Fi,
+  Bluetooth, tray, keyboard layout and settings.
+- **Window overflow popup** — a small drop-down right under the `›` capsule, width fitted
+  to the window titles, height fitted to the number of hidden windows.
+- **Wi-Fi and Bluetooth** from the panel: fuzzel menus driven by `nmcli` / `bluetoothctl`,
+  password entry in a glass terminal.
+- **Wallpapers** — `~/Pictures/wallpapers` gallery, picture (`swaybg`) or live video
+  (mp4/webm/mkv/mov/m4v/avi/gif via `mpvpaper`), zenity file picker; pure wallpaper with no
+  grid or dots.
+- **Settings app** (GTK3 + WebKit2GTK): appearance, display (EDID resolution/refresh rate
+  from `edid-decode` in `v4l-utils`, custom mode and scale), Wi-Fi, Bluetooth, audio,
+  notifications, keyboard, system info.
+- **Designs and Waybar customisation** (Settings → Appearance):
+  - 4 designs: **Liquid Glass**, **Material You**, **Apple Aqua**, **Monochrome**;
+  - **38 accent presets** (Catppuccin, Nord, Gruvbox, Tokyo Night, Material You, Apple Aqua,
+    Monochrome) plus a custom colour picker;
+  - capsule shape: **pill / rounded / square** and a smooth corner-radius slider 0–999;
+  - glass transparency and bar height;
+  - **hide/show any panel module** (windows, stats, canvas nav, bookmarks, clock,
+    screenshot, wallpaper, DND, weather, network, Bluetooth, tray, layout, music, settings)
+    with “Show all” reset;
+  - **“Dark theme everywhere”** button: sets GTK `Adwaita-dark` / `prefer-dark`, writes
+    `gtk-application-prefer-dark-theme=1` to `~/.config/gtk-3.0` and `gtk-4.0/settings.ini`,
+    keeps driftwm env dark (GTK dark / Qt Fusion) and applies KDE Plasma `BreezeDark` when
+    available.
+- **No conflict with KDE/Plasma**: both environments coexist; nothing leaks between them
+  (`gtk-3.0/settings.ini` is only touched by the explicit “Dark theme everywhere” button).
+
+### Requirements
+
+- Arch Linux, [driftwm](https://github.com/malbiruk/driftwm) 0.24.x (AUR package `driftwm`),
+  `systemd`, a user with `sudo`, internet access for packages (AUR: `driftwm`, `mpvpaper`).
+- QEMU with 3D: `-device virtio-vga-gl -display gtk,gl=on` (see
+  [DRIFTWM-QEMU.md](DRIFTWM-QEMU.md)).
+
+### Installation
+
+```bash
+git clone https://github.com/bogdan12347/driftloom.git ~/driftloom
+cd ~/driftloom
+bash setup_drift.sh
+```
+
+`setup_drift.sh` checks packages/driftwm/mpvpaper; if everything is already installed it
+skips pacman/AUR and continues. It warns (but continues) if `driftwm` is not 0.24.x. Then it
+lays out configs under `~/.config/{driftwm,waybar,swaync,driftwm-shell}`, scripts under
+`~/.local/bin`, the settings app under `~/.local/share/driftwm-settings`, generates the
+default wallpaper, enables services and checks `driftwm --check-config`. Existing files are
+backed up as `*.bak.<date>`.
+
+Flags: `--no-packages`, `--no-services`, `--no-backup`, `--network-manager`, `--dest DIR`,
+`--help`.
+
+### Updating from an older driftloom
+
+If driftloom is already installed (v1.0.x or an earlier 2.0 build):
+
+```bash
+cd ~/driftloom
+git pull --ff-only
+bash setup_drift.sh
+```
+
+- **Close the “Настройки driftwm” / “driftwm Settings” window before updating** — a
+  settings process started from an older version can rewrite the Waybar config with the old
+  layout when you switch themes. Reopen settings after updating.
+- The installer detects that all packages, `driftwm` and `mpvpaper` are already present,
+  skips installation and deploys the new configs, scripts and settings app.
+- Old files are backed up as `*.bak.<date>`; `appearance.json` and
+  `~/.config/driftwm-shell/wallpaper.conf` are kept, so your accent, wallpaper and look
+  survive the update.
+- Use `bash setup_drift.sh --no-packages --no-services` if you do not want it to touch
+  packages/services.
+- Restart driftwm (or Waybar) after updating; verify with `driftwm --check-config`.
+
+### Launch
+
+From a text console (TTY):
+
+```bash
+export TERMINAL=kitty
+driftwm-session                 # recommended (systemd --user + D-Bus)
+# or classically:
+dbus-run-session -- driftwm
+```
+
+If `XDG_RUNTIME_DIR` is missing: `export XDG_RUNTIME_DIR=/run/user/$(id -u)`.
+Logs: `journalctl --user -u driftwm.service -b`.
+
+### Hotkeys (short)
+
+| Keys | Action |
+| --- | --- |
+| `Super+Space`, `Super+D` | Spotlight (fuzzel) |
+| `Super+Return` | kitty |
+| `Super+W` / `Super+Shift+W` | Overview `zoom-to-fit` / active window cluster |
+| `Super+A` / `Super+C` / `Super+X` | home (0,0) / centre window / window under cursor |
+| `Super+=` / `Super+-` / `Super+0` | zoom + / − / 100% |
+| `Super+Alt+arrows` | pan canvas |
+| `Super+1…4` / `Super+Shift+1…4` | go to bookmark / save view as bookmark |
+| `Alt+drag` | move window; `Super`+drag — pan; wheel — zoom |
+| `Super+Shift+S`, `Print` | screenshot region / full screen to clipboard |
+| `Super+Q` / `Super+Shift+Q` | close window / suspend to stand-in |
+| `Super+Shift+R` | reload `config.toml` |
+| `Alt+Shift` | switch us/ru layout |
+| `Super+Ctrl+Shift+Q` | quit driftwm |
+
+Full tables (including panel clicks) are in [DRIFTWM-QEMU.md](DRIFTWM-QEMU.md).
+
+### Settings
+
+- Gear `⚙` in the panel, stats capsule, “Настройки driftwm” in Spotlight or
+  `driftwm-settings-app` (`--page display|wifi|bluetooth|audio|notifications|keyboard|system`).
+- Appearance/designs/customisation, wallpapers, window corner radius and opacity, blur,
+  animation speed, focus-follows-mouse, snap, display resolution/refresh rate/scale, Wi-Fi,
+  Bluetooth, audio, notifications, keyboard layout and system info.
+- Appearance is stored in `~/.config/driftwm-shell/appearance.json` and rendered into
+  `style.css` from `style.template.css`; the rest lives in `~/.config/driftwm/config.toml`.
+
+### KDE/Plasma isolation
+
+- The installer only writes its own paths and leaves `kdeglobals`, `kwinrc`,
+  `gtk-3.0/settings.ini` and `~/.config/autostart` alone.
+- **KDE → driftwm:** `[env]` in `config.toml` sets `GTK_THEME=Adwaita:dark`,
+  `QT_QPA_PLATFORMTHEME=generic`, `QT_STYLE_OVERRIDE=Fusion`, `XDG_CURRENT_DESKTOP=driftwm`,
+  `XDG_SESSION_DESKTOP=driftwm`, empty `KDE_*`; portals come from `driftwm-portals.conf`.
+- **driftwm → KDE:** kitty reads `~/.config/driftwm-shell/kitty`
+  (`KITTY_CONFIG_DIRECTORY`), fuzzel runs through the `driftwm-fuzzel --config …` wrapper;
+  `~/.config/kitty` and `~/.config/fuzzel` stay untouched for KDE. Network is not switched
+  unless `--network-manager` is passed.
+
+### Repository layout
+
+```
+setup_drift.sh                  # self-contained installer
+dotfiles/
+  driftwm/config.toml           # canvas, windows, [env] isolation, hotkeys, autostart, outputs
+  waybar/{config.jsonc, style.css, style.template.css, scripts/}
+  driftwm-shell/{fuzzel.ini, kitty/kitty.conf}
+  swaync/{config.json, style.css}
+  bin/driftwm-{wifi,bluetooth,wallpaper,settings,screenshot,fuzzel,settings-app}
+  settings-app/{app.py, index.html, style.css, app.js}
+  applications/driftwm-settings.desktop
+  xdg-desktop-portal/driftwm-portals.conf
+  wallpapers/drift-macos.svg
+screenshots/                    # themes, desktop, settings app, menus, wallpapers
+DRIFTWM-QEMU.md                 # QEMU/GL, TTY, hotkeys, settings, KDE notes
+```
+
+### Tested on / license
+
+driftwm 0.24.0 · Waybar 0.16.0 · fuzzel 1.15.1 · kitty 0.51.1 · swaync 0.12.7 ·
+mpvpaper 1.9 · Arch Linux. Configs, scripts and design are MIT (see [LICENSE](LICENSE)).
+[driftwm](https://github.com/malbiruk/driftwm) itself is a separate GPL-3.0-or-later project.

@@ -14,9 +14,22 @@
   "margin-left": 12,
   "margin-right": 12,
 
-  "modules-left": ["custom/launcher", "custom/win-1", "custom/win-2", "custom/win-3", "custom/win-more", "custom/stats"],
-  "modules-center": ["custom/canvas", "custom/home", "custom/bookmark-1", "custom/bookmark-2", "custom/bookmark-3", "custom/bookmark-4"],
-  "modules-right": ["custom/clock", "custom/screenshot", "custom/wallpaper", "custom/dnd", "custom/weather", "network", "custom/bluetooth", "tray", "custom/layout", "custom/music", "custom/settings"],
+  // Вся панель — одна компактная центрированная строка: при скрытии любого модуля
+  // капсулы сдвигаются без пустых «дырок» между группами.
+  "modules-left": [],
+  "modules-center": [
+    "custom/launcher", "custom/win-1", "custom/win-2", "custom/win-3", "custom/win-more", "custom/stats",
+    "group/center-nav",
+    "custom/clock", "custom/screenshot", "custom/wallpaper", "custom/dnd", "custom/weather",
+    "network", "custom/bluetooth", "tray", "custom/layout", "custom/music", "custom/settings"
+  ],
+  "modules-right": [],
+
+  // Центральная навигация по холсту — одна капсула-группа.
+  "group/center-nav": {
+    "orientation": "horizontal",
+    "modules": ["custom/canvas", "custom/home", "custom/bookmark-1", "custom/bookmark-2", "custom/bookmark-3", "custom/bookmark-4"]
+  },
 
   // ---------------------------------------------------------------- слева
   "custom/launcher": {

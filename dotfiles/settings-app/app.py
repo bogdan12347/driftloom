@@ -38,8 +38,104 @@ WALL_DIR = HOME / 'Pictures' / 'wallpapers'
 LOCALBIN = HOME / '.local' / 'bin'
 SETTINGS_SCRIPT = LOCALBIN / 'driftwm-wallpaper.sh'
 
-DEFAULT_APPEARANCE = {'accent': '#89b4fa', 'glass_alpha': 0.42, 'bar_radius': 999, 'bar_height': 40}
-ACCENT_PRESETS = ['#89b4fa', '#b4befe', '#f5c2e7', '#f38ba8', '#fab387', '#a6e3a1', '#94e2d5', '#f9e2af']
+DEFAULT_APPEARANCE = {
+    'design': 'liquid-glass',
+    'accent': '#89b4fa',
+    'glass_alpha': 0.42,
+    'bar_radius': 999,
+    'bar_height': 40,
+    'hidden_modules': [],
+}
+
+DESIGNS = [
+    {'id': 'liquid-glass', 'name': 'Liquid Glass', 'desc': 'Стекло, блики и мягкие тени'},
+    {'id': 'material-you', 'name': 'Material You', 'desc': 'Тональные поверхности и акцентный контур'},
+    {'id': 'apple-aqua', 'name': 'Apple Aqua', 'desc': 'Глянцевые капсулы и голубая кромка'},
+    {'id': 'monochrome', 'name': 'Монохром', 'desc': 'Чёрно-белый минимализм без цвета'},
+]
+DESIGN_IDS = {d['id'] for d in DESIGNS}
+
+ACCENT_PRESETS = [
+    {'name': 'Catppuccin · синий', 'color': '#89b4fa'},
+    {'name': 'Catppuccin · лаванда', 'color': '#b4befe'},
+    {'name': 'Catppuccin · мокко', 'color': '#cba6f7'},
+    {'name': 'Catppuccin · розовый', 'color': '#f5c2e7'},
+    {'name': 'Catppuccin · красный', 'color': '#f38ba8'},
+    {'name': 'Catppuccin · персик', 'color': '#fab387'},
+    {'name': 'Catppuccin · жёлтый', 'color': '#f9e2af'},
+    {'name': 'Catppuccin · зелёный', 'color': '#a6e3a1'},
+    {'name': 'Catppuccin · бирюза', 'color': '#94e2d5'},
+    {'name': 'Catppuccin · небо', 'color': '#74c7ec'},
+    {'name': 'Nord · лёд', 'color': '#88c0d0'},
+    {'name': 'Nord · синий', 'color': '#81a1c1'},
+    {'name': 'Nord · фиолет', 'color': '#b48ead'},
+    {'name': 'Nord · зелень', 'color': '#a3be8c'},
+    {'name': 'Nord · песок', 'color': '#ebcb8b'},
+    {'name': 'Gruvbox · жёлтый', 'color': '#fabd2f'},
+    {'name': 'Gruvbox · оранж', 'color': '#fe8019'},
+    {'name': 'Gruvbox · лайм', 'color': '#b8bb26'},
+    {'name': 'Gruvbox · аква', 'color': '#8ec07c'},
+    {'name': 'Gruvbox · синий', 'color': '#83a598'},
+    {'name': 'Tokyo Night · синий', 'color': '#7aa2f7'},
+    {'name': 'Tokyo Night · фиолет', 'color': '#bb9af7'},
+    {'name': 'Tokyo Night · циан', 'color': '#7dcfff'},
+    {'name': 'Tokyo Night · зелёный', 'color': '#9ece6a'},
+    {'name': 'Material You · индиго', 'color': '#b4c5ff'},
+    {'name': 'Material You · аметист', 'color': '#d0bcff'},
+    {'name': 'Material You · роза', 'color': '#efb8c8'},
+    {'name': 'Material You · коралл', 'color': '#ffb4a8'},
+    {'name': 'Material You · мята', 'color': '#a8dab5'},
+    {'name': 'Material You · лазурь', 'color': '#7bd0eb'},
+    {'name': 'Apple Aqua · синий', 'color': '#0a84ff'},
+    {'name': 'Apple Aqua · циан', 'color': '#5ac8fa'},
+    {'name': 'Apple Aqua · зелёный', 'color': '#30d158'},
+    {'name': 'Apple Aqua · оранж', 'color': '#ff9f0a'},
+    {'name': 'Apple Aqua · розовый', 'color': '#ff375f'},
+    {'name': 'Apple Aqua · фиолет', 'color': '#bf5af2'},
+    {'name': 'Монохром · белый', 'color': '#e6e8ee'},
+    {'name': 'Монохром · серый', 'color': '#9aa3bf'},
+]
+
+WAYBAR_MODULES = [
+    ('left', 'Слева', [
+        ('custom/launcher', '✦ Spotlight'),
+        ('custom/win-1', 'Активное окно'),
+        ('custom/win-2', 'Окно 2'),
+        ('custom/win-3', 'Окно 3'),
+        ('custom/win-more', 'Стрелка «ещё окна»'),
+        ('custom/stats', 'Статистика CPU · RAM · диск'),
+    ]),
+    ('center', 'Центр', [
+        ('custom/canvas', 'Координаты и зум холста'),
+        ('custom/home', 'Кнопка «0,0»'),
+        ('custom/bookmark-1', 'Закладка 1'),
+        ('custom/bookmark-2', 'Закладка 2'),
+        ('custom/bookmark-3', 'Закладка 3'),
+        ('custom/bookmark-4', 'Закладка 4'),
+    ]),
+    ('right', 'Справа', [
+        ('custom/clock', 'Часы и дата'),
+        ('custom/screenshot', 'Скриншот'),
+        ('custom/wallpaper', 'Меню обоев'),
+        ('custom/dnd', 'Не беспокоить'),
+        ('custom/weather', 'Погода'),
+        ('network', 'Сеть · Wi-Fi'),
+        ('custom/bluetooth', 'Bluetooth'),
+        ('tray', 'Системный трей'),
+        ('custom/layout', 'Раскладка ru/us'),
+        ('custom/music', 'Значок мелодии'),
+        ('custom/settings', 'Настройки'),
+    ]),
+]
+WAYBAR_MODULE_IDS = {m for _, _, items in WAYBAR_MODULES for m, _ in items}
+
+CAPSULE_SELECTORS = [
+    '#custom-launcher', '#custom-win-1', '#custom-win-2', '#custom-win-3',
+    '#custom-win-more', '#custom-stats', '#group-center-nav', '#custom-clock',
+    '#custom-screenshot', '#custom-wallpaper', '#custom-dnd', '#custom-weather',
+    '#custom-music', '#network', '#custom-bluetooth', '#tray', '#custom-layout',
+    '#custom-settings',
+]
 
 # ---------------------------------------------------------------------------
 #  утилиты
@@ -89,6 +185,129 @@ def valid_hex(c):
 def rgba(c, alpha):
     r, g, b = hex_to_rgb(c)
     return f'rgba({r}, {g}, {b}, {alpha})'
+
+
+def mix_hex(c1, c2, ratio):
+    r1, g1, b1 = hex_to_rgb(c1)
+    r2, g2, b2 = hex_to_rgb(c2)
+    r = round(r1 * (1 - ratio) + r2 * ratio)
+    g = round(g1 * (1 - ratio) + g2 * ratio)
+    b = round(b1 * (1 - ratio) + b2 * ratio)
+    return f'#{max(0, min(255, r)):02x}{max(0, min(255, g)):02x}{max(0, min(255, b)):02x}'
+
+
+def effective_accent(a):
+    """Цвет акцента с учётом дизайна (монохром игнорирует цветной акцент)."""
+    if a.get('design') == 'monochrome':
+        return '#e6e8ee'
+    return a['accent']
+
+
+def design_css(a):
+    """Дополнительные правила Waybar для выбранного дизайна."""
+    design = a.get('design', 'liquid-glass')
+    acc = effective_accent(a)
+    alpha = float(a.get('glass_alpha', 0.42))
+    caps = ',\n'.join(CAPSULE_SELECTORS)
+    if design == 'liquid-glass':
+        return ''
+
+    if design == 'material-you':
+        surface = mix_hex('#121424', acc, 0.16)
+        return f'''/* ---------- Дизайн: Material You ---------- */
+{caps} {{
+  background-color: {rgba(surface, alpha)};
+  background-image: none;
+  border: 1px solid {rgba(acc, 0.32)};
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34),
+              inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}}
+#custom-win-1.focused,
+#custom-win-more.open {{
+  background-color: {rgba(acc, 0.28)};
+  border-color: {rgba(acc, 0.92)};
+}}
+#custom-music.playing {{ color: {acc}; }}
+#custom-canvas.overview {{ background-color: {rgba(acc, 0.28)}; }}
+tooltip {{
+  background-color: {rgba(surface, 0.97)};
+  background-image: none;
+  border: 1px solid {rgba(acc, 0.34)};
+  border-radius: 16px;
+}}
+'''
+
+    if design == 'apple-aqua':
+        surface = mix_hex('#0b2a45', acc, 0.12)
+        return f'''/* ---------- Дизайн: Apple Aqua ---------- */
+{caps} {{
+  background-color: {rgba(surface, alpha)};
+  background-image: linear-gradient(180deg,
+      rgba(255, 255, 255, 0.52) 0%,
+      rgba(255, 255, 255, 0.18) 40%,
+      rgba(255, 255, 255, 0.05) 54%,
+      rgba(190, 230, 255, 0.18) 100%);
+  border: 1px solid rgba(205, 238, 255, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78),
+              inset 0 -1px 0 rgba(140, 210, 255, 0.28),
+              inset 0 0 16px rgba(180, 225, 255, 0.10),
+              0 8px 22px rgba(0, 0, 0, 0.38);
+}}
+#custom-win-1.focused,
+#custom-win-more.open {{
+  border-color: rgba(220, 245, 255, 0.72);
+  background-color: {rgba(acc, 0.22)};
+}}
+#custom-music.playing {{ color: {acc}; }}
+tooltip {{
+  background-color: {rgba(surface, 0.97)};
+  background-image: linear-gradient(180deg,
+      rgba(255, 255, 255, 0.36) 0%,
+      rgba(255, 255, 255, 0.08) 50%,
+      rgba(190, 230, 255, 0.12) 100%);
+  border: 1px solid rgba(205, 238, 255, 0.5);
+  border-radius: 16px;
+}}
+'''
+
+    if design == 'monochrome':
+        return f'''/* ---------- Дизайн: Монохром ---------- */
+{caps} {{
+  background-color: {rgba('#121316', alpha)};
+  background-image: none;
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  box-shadow: none;
+}}
+* {{ text-shadow: none; }}
+#custom-win-1.focused,
+#custom-win-more.open {{
+  background-color: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.45);
+}}
+#custom-launcher, #custom-win-1, #custom-clock {{ color: #ffffff; }}
+#custom-win-2, #custom-win-3, #custom-win-more, #custom-stats, #custom-home,
+#custom-bookmark-1, #custom-bookmark-2, #custom-bookmark-3, #custom-bookmark-4,
+#custom-canvas, #custom-weather, #custom-music, #network, #custom-bluetooth,
+#custom-layout {{ color: #c9ccd2; }}
+#custom-music.playing {{ color: #ffffff; }}
+#custom-launcher:hover, #custom-win-1:hover, #custom-win-2:hover,
+#custom-win-3:hover, #custom-win-more:hover, #custom-stats:hover,
+#custom-clock:hover, #custom-screenshot:hover, #custom-wallpaper:hover,
+#custom-dnd:hover, #custom-settings:hover, #custom-layout:hover,
+#custom-music:hover, #network:hover, #custom-bluetooth:hover {{
+  background-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}}
+tooltip {{
+  background-color: rgba(18, 19, 22, 0.97);
+  background-image: none;
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  border-radius: 16px;
+  box-shadow: none;
+}}
+'''
+
+    return ''
 
 
 # ---------------------------------------------------------------------------
@@ -222,14 +441,20 @@ def load_appearance():
             a.update({k: data[k] for k in a if k in data})
     except Exception:  # noqa: BLE001
         pass
+    if a.get('design') not in DESIGN_IDS:
+        a['design'] = DEFAULT_APPEARANCE['design']
     if not valid_hex(a.get('accent')):
         a['accent'] = DEFAULT_APPEARANCE['accent']
     try:
-        a['glass_alpha'] = max(0.10, min(0.95, float(a['glass_alpha'])))
-        a['bar_radius'] = int(a['bar_radius'])
+        a['glass_alpha'] = round(max(0.10, min(0.95, float(a['glass_alpha']))), 2)
+        a['bar_radius'] = max(0, min(999, int(a['bar_radius'])))
         a['bar_height'] = max(32, min(64, int(a['bar_height'])))
     except Exception:  # noqa: BLE001
         a.update(DEFAULT_APPEARANCE)
+    hm = a.get('hidden_modules')
+    if not isinstance(hm, list):
+        hm = []
+    a['hidden_modules'] = sorted({m for m in hm if isinstance(m, str) and m in WAYBAR_MODULE_IDS})
     return a
 
 
@@ -237,36 +462,89 @@ def save_appearance(a):
     APPEARANCE_FILE.write_text(json.dumps(a, ensure_ascii=False, indent=2))
 
 
+def update_fuzzel_colors(ini, hx):
+    """Обновляет цвета accent в секции [colors] fuzzel.ini, не трогая [main] prompt."""
+    out = []
+    in_colors = False
+    for line in ini.splitlines():
+        stripped = line.strip()
+        if stripped.startswith('[') and stripped.endswith(']'):
+            in_colors = stripped.lower() == '[colors]'
+            out.append(line)
+            continue
+        if in_colors:
+            if re.match(r'^prompt\s*=', line):
+                line = f'prompt={hx}ff'
+            elif re.match(r'^match\s*=', line):
+                line = f'match={hx}ff'
+            elif re.match(r'^selection\s*=', line):
+                line = f'selection={hx}40'
+            elif re.match(r'^border\s*=', line):
+                line = f'border={hx}59'
+        out.append(line)
+    return '\n'.join(out) + ('\n' if ini.endswith('\n') else '')
+
+
 def render_waybar():
-    """Перерисовать style.css из шаблона и обновить высоту бара/акцент fuzzel."""
+    """Перерисовать style.css из шаблона, обновить модули/высоту бара и акцент fuzzel."""
     a = load_appearance()
+    effective = effective_accent(a)
     try:
         tpl = WAYBAR_TPL.read_text()
     except OSError:
         tpl = WAYBAR_CSS.read_text()
     css = tpl
-    css = css.replace('__ACCENT_A_28__', rgba(a['accent'], 0.28))
-    css = css.replace('__ACCENT_A_92__', rgba(a['accent'], 0.92))
-    css = css.replace('__ACCENT__', a['accent'])
+    css = css.replace('__ACCENT_A_28__', rgba(effective, 0.28))
+    css = css.replace('__ACCENT_A_92__', rgba(effective, 0.92))
+    css = css.replace('__ACCENT__', effective)
     css = css.replace('__GLASS_BG__', rgba('#121424', a['glass_alpha']))
     rad = '999px' if a['bar_radius'] >= 999 else f"{int(a['bar_radius'])}px"
     css = css.replace('__BAR_RADIUS__', rad)
+    css = css.replace('__DESIGN_OVERRIDES__', design_css(a))
+    hidden = set(a.get('hidden_modules') or [])
+    center_items = next(items for g, _t, items in WAYBAR_MODULES if g == 'center')
+    if not any(mod not in hidden for mod, _label in center_items):
+        # если все центральные модули скрыты — не рисуем пустую капсулу-«дырку»
+        css += """
+/* пустой центр: убираем капсулу, чтобы не оставалось дырки */
+.modules-center {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+  min-height: 0;
+}
+"""
     WAYBAR_CSS.write_text(css)
 
     try:
         cfg = WAYBAR_CFG.read_text()
         cfg = re.sub(r'("height"\s*:\s*)\d+', lambda m: m.group(1) + str(int(a['bar_height'])), cfg, count=1)
+        groups = {
+            g: [mod for mod, _label in items if mod not in hidden]
+            for g, _title, items in WAYBAR_MODULES
+        }
+        center_group = json.dumps(groups['center'], ensure_ascii=False)
+        cfg = re.sub(r'("group/center-nav"\s*:\s*\{[^}]*?"modules"\s*:\s*)\[[^\]]*\]',
+                     lambda m: m.group(1) + center_group, cfg, count=1, flags=re.S)
+        row = list(groups['left'])
+        if groups['center']:
+            row.append('group/center-nav')
+        row.extend(groups['right'])
+        cfg = re.sub(r'("modules-left"\s*:\s*)\[[^\]]*\]', lambda m: m.group(1) + '[]', cfg, count=1)
+        cfg = re.sub(r'("modules-right"\s*:\s*)\[[^\]]*\]', lambda m: m.group(1) + '[]', cfg, count=1)
+        cfg = re.sub(r'("modules-center"\s*:\s*)\[[^\]]*\]',
+                     lambda m: m.group(1) + json.dumps(row, ensure_ascii=False), cfg, count=1)
         WAYBAR_CFG.write_text(cfg)
     except OSError:
         pass
 
     try:
         ini = FUZZEL_INI.read_text()
-        hx = a['accent'].lstrip('#')
-        ini = re.sub(r'(?m)^(prompt|match)=.*$', lambda m: f'{m.group(1)}={hx}ff', ini)
-        ini = re.sub(r'(?m)^selection=.*$', f'selection={hx}40', ini)
-        ini = re.sub(r'(?m)^border=.*$', f'border={hx}59', ini)
-        FUZZEL_INI.write_text(ini)
+        hx = effective.lstrip('#')
+        FUZZEL_INI.write_text(update_fuzzel_colors(ini, hx))
     except OSError:
         pass
 
@@ -336,14 +614,28 @@ def set_wm(p):
 
 def set_waybar(p):
     a = load_appearance()
+    if 'design' in p and p['design'] in DESIGN_IDS:
+        a['design'] = p['design']
     if 'accent' in p and valid_hex(str(p['accent'])):
         a['accent'] = str(p['accent'])
     if 'glass_alpha' in p:
         a['glass_alpha'] = round(max(0.10, min(0.95, float(p['glass_alpha']))), 2)
     if 'bar_radius' in p:
-        a['bar_radius'] = max(12, min(999, int(p['bar_radius'])))
+        a['bar_radius'] = max(0, min(999, int(p['bar_radius'])))
     if 'bar_height' in p:
         a['bar_height'] = max(32, min(64, int(p['bar_height'])))
+    hidden = set(a.get('hidden_modules') or [])
+    if 'hidden_modules' in p and isinstance(p['hidden_modules'], list):
+        hidden = {m for m in p['hidden_modules'] if isinstance(m, str) and m in WAYBAR_MODULE_IDS}
+    if 'toggle_module' in p and p['toggle_module'] in WAYBAR_MODULE_IDS:
+        mod = p['toggle_module']
+        if mod in hidden:
+            hidden.discard(mod)
+        else:
+            hidden.add(mod)
+    if p.get('show_all_modules'):
+        hidden = set()
+    a['hidden_modules'] = sorted(hidden)
     save_appearance(a)
     render_waybar()
     err = restart_waybar()
@@ -351,6 +643,101 @@ def set_waybar(p):
         return {'ok': False, 'error': err}
     time.sleep(0.6)
     return {'ok': True}
+
+
+def ini_set_key(path, section, key, value):
+    """Аккуратно ставит key=value в секцию INI-файла, сохраняя остальные параметры."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = path.read_text() if path.exists() else ''
+    lines = text.splitlines()
+    sec_re = re.compile(r'^\s*\[(.+?)\]\s*$')
+    key_re = re.compile(r'^\s*' + re.escape(key) + r'\s*=')
+    out = []
+    in_sec = False
+    found_sec = False
+    found_key = False
+    for line in lines:
+        m = sec_re.match(line)
+        if m:
+            if in_sec and not found_key:
+                out.append(f'{key}={value}')
+                found_key = True
+            in_sec = m.group(1).strip() == section
+            if in_sec:
+                found_sec = True
+            out.append(line)
+            continue
+        if in_sec:
+            if key_re.match(line):
+                out.append(f'{key}={value}')
+                found_key = True
+            else:
+                out.append(line)
+            continue
+        out.append(line)
+    if in_sec and not found_key:
+        out.append(f'{key}={value}')
+    if not found_sec:
+        if out and out[-1].strip():
+            out.append('')
+        out.append(f'[{section}]')
+        out.append(f'{key}={value}')
+    path.write_text('\n'.join(out).rstrip('\n') + '\n')
+
+
+def dark_everywhere():
+    """Включает тёмную тему везде, где это можно сделать из пользовательской сессии."""
+    applied = []
+
+    if shutil.which('gsettings'):
+        rc, _, _ = run(['gsettings', 'set', 'org.gnome.desktop.interface', 'gtk-theme', 'Adwaita-dark'], timeout=5)
+        if rc == 0:
+            applied.append('GTK · Adwaita-dark')
+        rc, _, _ = run(['gsettings', 'set', 'org.gnome.desktop.interface', 'color-scheme', 'prefer-dark'], timeout=5)
+        if rc == 0:
+            applied.append('XDG/GNOME · prefer-dark')
+
+    for rel, extra in (
+        ('.config/gtk-3.0/settings.ini', [('gtk-theme-name', 'Adwaita-dark')]),
+        ('.config/gtk-4.0/settings.ini', [('gtk-theme-name', 'Adwaita-dark')]),
+    ):
+        try:
+            ini_set_key(HOME / rel, 'Settings', 'gtk-application-prefer-dark-theme', '1')
+            for k, v in extra:
+                ini_set_key(HOME / rel, 'Settings', k, v)
+            applied.append(rel)
+        except Exception:  # noqa: BLE001
+            pass
+
+    try:
+        t = read_driftwm_cfg()
+        t = toml_set_section(t, 'env', 'GTK_THEME', 'Adwaita:dark')
+        t = toml_set_section(t, 'env', 'QT_QPA_PLATFORMTHEME', 'generic')
+        t = toml_set_section(t, 'env', 'QT_STYLE_OVERRIDE', 'Fusion')
+        write_driftwm_cfg(t)
+        reload_driftwm()
+        applied.append('driftwm env · GTK dark / Qt Fusion')
+    except Exception:  # noqa: BLE001
+        pass
+
+    if shutil.which('plasma-apply-colorscheme'):
+        rc, _, _ = run(['plasma-apply-colorscheme', 'BreezeDark'], timeout=10)
+        if rc == 0:
+            applied.append('KDE Plasma · BreezeDark')
+    else:
+        kc = shutil.which('kwriteconfig6') or shutil.which('kwriteconfig5')
+        if kc:
+            rc, _, _ = run([kc, '--file', 'kdeglobals', '--group', 'General', '--key', 'ColorScheme', 'BreezeDark'], timeout=6)
+            if rc == 0:
+                applied.append('KDE · kdeglobals BreezeDark')
+
+    if not applied:
+        return {'ok': False, 'error': 'Не удалось применить тёмную тему: нет подходящих инструментов'}
+    return {
+        'ok': True,
+        'message': 'Тёмная тема включена: ' + ', '.join(applied) + '. Новым приложениям может понадобиться перезапуск.',
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -902,6 +1289,8 @@ def system_state():
 
 def system_action(p):
     act = p.get('action')
+    if act == 'dark_all':
+        return dark_everywhere()
     if act == 'restart_bar':
         err = restart_waybar()
         return {'ok': err is None, 'error': err}
@@ -939,10 +1328,17 @@ def full_state():
         wb = load_appearance()
     except Exception:  # noqa: BLE001
         wb = dict(DEFAULT_APPEARANCE)
+    wb_state = dict(wb)
+    wb_state['effective_accent'] = effective_accent(wb)
     return {
         'ok': True,
-        'waybar': wb,
+        'waybar': wb_state,
+        'designs': DESIGNS,
         'accentPresets': ACCENT_PRESETS,
+        'waybarModules': [
+            {'group': g, 'title': title, 'items': [{'id': mod, 'label': label} for mod, label in items]}
+            for g, title, items in WAYBAR_MODULES
+        ],
         'wm': wm,
         'wallpaper': wallpaper_state(),
         'displays': displays_state(),
@@ -964,6 +1360,8 @@ def dispatch(req):
             return set_wm(req)
         if cmd == 'set_waybar':
             return set_waybar(req)
+        if cmd == 'dark_all':
+            return dark_everywhere()
         if cmd == 'wallpaper_set':
             return wallpaper_set(req.get('file'))
         if cmd == 'wallpaper_pick':

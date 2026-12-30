@@ -262,6 +262,64 @@ input[type="color"] {
   border: none; border-radius: 10px; background: transparent; cursor: pointer; padding: 0;
 }
 
+/* выбор дизайна */
+.design-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 10px; padding: 4px 2px 10px 2px; }
+.design-card {
+  cursor: pointer; border-radius: 16px; padding: 10px 12px 11px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line);
+  transition: transform 0.12s, border-color 0.12s, background 0.12s;
+}
+.design-card:hover { transform: translateY(-1px); border-color: var(--line-hi); background: rgba(255, 255, 255, 0.07); }
+.design-card.active {
+  border-color: var(--accent);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.02));
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.d-preview {
+  height: 36px; border-radius: 12px; margin-bottom: 8px;
+  display: flex; align-items: center; gap: 5px; padding: 0 8px;
+  background: rgba(0, 0, 0, 0.25); border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.d-preview i { display: block; height: 16px; border-radius: 999px; flex: 1; }
+.d-liquid-glass .d-preview {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.25), rgba(120, 160, 255, 0.15)), rgba(18, 20, 36, 0.85);
+}
+.d-liquid-glass i { background: rgba(255, 255, 255, 0.35); border: 1px solid rgba(255, 255, 255, 0.35); }
+.d-material-you .d-preview { background: rgba(180, 197, 255, 0.25); border-color: rgba(180, 197, 255, 0.45); border-radius: 14px; }
+.d-material-you i { background: rgba(180, 197, 255, 0.5); border-radius: 8px; }
+.d-apple-aqua .d-preview {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.55), rgba(90, 200, 250, 0.25)), rgba(11, 42, 69, 0.9);
+  border-color: rgba(205, 238, 255, 0.55);
+}
+.d-apple-aqua i { background: rgba(255, 255, 255, 0.6); border: 1px solid rgba(255, 255, 255, 0.7); }
+.d-monochrome .d-preview { background: rgba(18, 19, 22, 0.9); border-color: rgba(255, 255, 255, 0.2); }
+.d-monochrome i { background: rgba(255, 255, 255, 0.35); border-radius: 4px; }
+.d-name { font-size: 13px; font-weight: 800; }
+.d-desc { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.35; }
+
+/* форма и элементы панели */
+.shape-btns { flex-wrap: wrap; }
+.shape-btn.active { background: var(--accent-soft); border-color: var(--accent); color: #fff; }
+.module-group { margin-top: 10px; }
+.module-group:first-child { margin-top: 2px; }
+.module-group-title {
+  font-size: 11px; color: var(--muted); font-weight: 700; letter-spacing: 0.5px;
+  margin: 6px 2px 6px; text-transform: uppercase;
+}
+.module-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 8px; }
+.module-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 10px; border-radius: 13px;
+  background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.module-item.off { opacity: 0.55; }
+.module-item .mlabel { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.module-item .mlabel b { font-size: 12px; font-weight: 600; }
+.module-item .mcode {
+  font-size: 10px; color: var(--muted); font-family: "JetBrainsMono Nerd Font", monospace;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
 /* галерея обоев */
 .wall-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 10px; padding: 6px 2px 12px 2px; }
 .wall-item {

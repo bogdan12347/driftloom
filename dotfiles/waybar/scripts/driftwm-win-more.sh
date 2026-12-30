@@ -4,7 +4,12 @@
 # и «‹», пока открыто меню невместившихся окон (driftwm-win-menu.sh).
 # Печатает JSON-строки для custom/win-more.
 set -u
-VISIBLE="${DRIFTWM_WAYBAR_VISIBLE:-3}"
+DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+if [ -n "${DRIFTWM_WAYBAR_VISIBLE:-}" ]; then
+  VISIBLE="$DRIFTWM_WAYBAR_VISIBLE"
+else
+  VISIBLE="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from driftwm_windows_lib import visible_slot_count; print(visible_slot_count())' "$DIR" 2>/dev/null || echo 3)"
+fi
 FLAG="${XDG_RUNTIME_DIR:-/tmp}/driftwm-win-menu.flag"
 
 if ! driftwm msg --json state >/dev/null 2>&1; then
