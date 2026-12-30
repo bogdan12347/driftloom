@@ -212,7 +212,7 @@ restore_bookmarks = true
 # Приложения, запущенные driftwm, видят эти переменные.
 # @HOME@ подставляется установщиком setup_drift.sh в домашний каталог.
 TERMINAL = "kitty"
-LAUNCHER = "@HOME@/.local/bin/driftwm-fuzzel"
+LAUNCHER = "@HOME@/.local/bin/driftwm-launcher"
 # kitty в driftwm читает свой конфиг из ~/.config/driftwm-shell/kitty, а не из
 # ~/.config/kitty — тема driftwm не попадает в KDE и наоборот.
 KITTY_CONFIG_DIRECTORY = "@HOME@/.config/driftwm-shell/kitty"
@@ -369,8 +369,8 @@ path = "xwayland-satellite"
 # ---------------------------------------------------------------------------
 [keybindings]
 # --- Программы (Spotlight и терминал как в macOS) ---
-"mod+space" = "exec @HOME@/.local/bin/driftwm-fuzzel"   # Spotlight (fuzzel, конфиг driftwm)
-"mod+d" = "exec @HOME@/.local/bin/driftwm-fuzzel"       # дубль для привычки
+"mod+space" = "exec @HOME@/.local/bin/driftwm-launcher"   # Spotlight (свой лаунчер driftwm-launcher)
+"mod+d" = "exec @HOME@/.local/bin/driftwm-launcher"       # дубль для привычки
 "mod+return" = "exec kitty"         # терминал
 "mod+shift+r" = "reload-config"     # перечитать config.toml
 # --- Раскладка: тап Alt+Shift ---
@@ -463,8 +463,8 @@ write_file "${DEST}/waybar/config.jsonc" 644 <<'EOF_WAYBAR_CONFIG'
   "custom/launcher": {
     "format": "✦",
     "tooltip": true,
-    "tooltip-format": "Spotlight (fuzzel) · Super+Space",
-    "on-click": "$HOME/.local/bin/driftwm-fuzzel"
+    "tooltip-format": "Лаунчер · Super+Space",
+    "on-click": "$HOME/.local/bin/driftwm-launcher"
   },
 
   // Слот 1 — активное окно (app + заголовок), слоты 2–3 — ещё два окна;
@@ -3970,6 +3970,1135 @@ write_file "${LOCALBIN}/driftwm-fuzzel" 755 <<'EOF_BIN_FUZZEL'
 exec fuzzel --config "$HOME/.config/driftwm-shell/fuzzel.ini" "$@"
 EOF_BIN_FUZZEL
 
+write_file "${LOCALBIN}/driftwm-launcher" 755 <<'EOF_BIN_LAUNCHER'
+#!/usr/bin/env python3
+# driftwm-launcher — свой Spotlight-лаунчер для driftwm (Liquid Glass).
+# Заменяет fuzzel в роли лаунчера приложений (Super+Space / Super+D / ✦ в панели).
+#
+# Интерфейс: сверху — строка поиска, в центре слева — карточки программ,
+# в центре справа — категории. Клавиатура: печатайте сразу, ↑↓ — выбор,
+# Enter — запустить, Tab / Shift+Tab — категории, Esc — закрыть.
+# Мышь: клик по программе — запуск, клик по категории — фильтр, клик мимо — закрыть.
+#
+# Технологии: Python 3 + GTK3 + gtk-layer-shell (Wayland overlay, эксклюзивная
+# клавиатура), список приложений — из .desktop-файлов по XDG.
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import gi
+
+gi.require_version('Gtk', '3.0')
+gi.require_version('Gdk', '3.0')
+gi.require_version('GLibUnix', '2.0')
+from gi.repository import Gdk, GdkPixbuf, GLib, GLibUnix, Gtk, Pango  # noqa: E402
+
+try:
+    gi.require_version('GtkLayerShell', '0.1')
+    from gi.repository import GtkLayerShell  # noqa: E402
+except Exception:  # noqa: BLE001
+    GtkLayerShell = None
+
+HOME = Path.home()
+SHELL_DIR = Path(os.environ.get('XDG_CONFIG_HOME') or (HOME / '.config')) / 'driftwm-shell'
+APPEARANCE_FILE = SHELL_DIR / 'appearance.json'
+DEFAULT_ACCENT = '#89b4fa'
+
+# ---------------------------------------------------------------------------
+#  Категории: (id, название, иконка)
+# ---------------------------------------------------------------------------
+CATEGORIES = [
+    ('all', 'Все', 'view-app-grid-symbolic'),
+    ('dev', 'Разработка', 'applications-development-symbolic'),
+    ('graphics', 'Графика', 'applications-graphics-symbolic'),
+    ('internet', 'Интернет', 'applications-internet-symbolic'),
+    ('games', 'Игры', 'applications-games-symbolic'),
+    ('media', 'Медиа', 'applications-multimedia-symbolic'),
+    ('office', 'Офис', 'applications-office-symbolic'),
+    ('system', 'Система', 'applications-system-symbolic'),
+    ('settings', 'Настройки', 'preferences-system-symbolic'),
+    ('utilities', 'Утилиты', 'applications-utilities-symbolic'),
+    ('other', 'Другое', 'applications-other-symbolic'),
+]
+
+# Соответствие Categories из .desktop → id категории (порядок важен: первое совпадение)
+CATEGORY_MAP = [
+    ('Development', 'dev'),
+    ('Graphics', 'graphics'),
+    ('Network', 'internet'),
+    ('Game', 'games'),
+    ('AudioVideo', 'media'),
+    ('Office', 'office'),
+    ('Settings', 'settings'),
+    ('System', 'system'),
+    ('Utility', 'utilities'),
+]
+
+FIELD_CODES = re.compile(r'%[fFuUdDnNickvm]')
+
+
+def hex_to_rgb(value):
+    h = (value or DEFAULT_ACCENT).strip().lstrip('#')
+    if len(h) == 3:
+        h = ''.join(c * 2 for c in h)
+    try:
+        return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    except Exception:  # noqa: BLE001
+        return 137, 180, 250
+
+
+def rgba(rgb, alpha):
+    return f'rgba({rgb[0]}, {rgb[1]}, {rgb[2]}, {alpha:.3f})'
+
+
+def mix_hex(c1, c2, ratio):
+    r1, g1, b1 = hex_to_rgb(c1)
+    r2, g2, b2 = hex_to_rgb(c2)
+    r = round(r1 * (1 - ratio) + r2 * ratio)
+    g = round(g1 * (1 - ratio) + g2 * ratio)
+    b = round(b1 * (1 - ratio) + b2 * ratio)
+    return f'#{max(0, min(255, r)):02x}{max(0, min(255, g)):02x}{max(0, min(255, b)):02x}'
+
+
+def load_appearance():
+    design = 'liquid-glass'
+    accent = DEFAULT_ACCENT
+    try:
+        data = json.loads(APPEARANCE_FILE.read_text(encoding='utf-8'))
+        value = data.get('design')
+        if value in ('liquid-glass', 'material-you', 'apple-aqua', 'monochrome'):
+            design = value
+        value = data.get('accent')
+        if isinstance(value, str) and re.fullmatch(r'#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?', value):
+            accent = value
+    except Exception:  # noqa: BLE001
+        pass
+    return design, accent
+
+
+def strip_field_codes(text):
+    text = text.replace('%%', '\x00')
+    text = FIELD_CODES.sub('', text)
+    return text.replace('\x00', '%')
+
+
+def split_exec(exec_line):
+    """Разобрать строку Exec из .desktop в argv (с учётом кавычек и %-кодов)."""
+    try:
+        tokens = shlex.split(exec_line, posix=True)
+    except ValueError:
+        tokens = exec_line.split()
+    out = []
+    for tok in tokens:
+        cleaned = strip_field_codes(tok)
+        if cleaned != '' or tok == '':
+            out.append(cleaned)
+    return [t for t in out if t != '']
+
+
+# ---------------------------------------------------------------------------
+#  Приложения из .desktop
+# ---------------------------------------------------------------------------
+class App:
+    __slots__ = ('id', 'name', 'generic', 'comment', 'keywords', 'categories',
+                 'icon', 'exec', 'terminal', 'path', 'score')
+
+    def __init__(self, **kw):
+        for k in self.__slots__:
+            setattr(self, k, kw.get(k))
+        self.score = 0
+
+    def haystack(self):
+        return ' '.join(x for x in (self.name, self.generic, self.comment,
+                                    self.keywords, self.id) if x)
+
+
+def desktop_dirs():
+    dirs = [Path(os.environ.get('XDG_DATA_HOME') or (HOME / '.local/share')) / 'applications',
+            Path('/usr/local/share/applications'),
+            Path('/usr/share/applications')]
+    for p in (os.environ.get('XDG_DATA_DIRS') or '').split(':'):
+        if p:
+            dirs.append(Path(p) / 'applications')
+    dirs += [HOME / '.local/share/flatpak/exports/share/applications',
+             Path('/var/lib/flatpak/exports/share/applications')]
+    seen, out = set(), []
+    for d in dirs:
+        key = str(d)
+        if key not in seen and d.is_dir():
+            seen.add(key)
+            out.append(d)
+    return out
+
+
+def detect_lang():
+    raw = (os.environ.get('LC_ALL') or os.environ.get('LC_MESSAGES')
+           or os.environ.get('LANG') or 'ru_RU.UTF-8')
+    raw = raw.split('.')[0]
+    full = raw if '_' in raw else raw + '_' + raw.upper()
+    return full, raw.split('_')[0]
+
+
+LANG_FULL, LANG_SHORT = detect_lang()
+
+
+def kf_bool(kf, group, key, default=False):
+    try:
+        if not kf.has_key(group, key):
+            return default
+        return bool(kf.get_boolean(group, key))
+    except Exception:  # noqa: BLE001
+        return default
+
+
+def kf_get(kf, group, key):
+    """Локализованное значение ключа: Name[ru_RU] → Name[ru] → Name."""
+    for k in (f'{key}[{LANG_FULL}]', f'{key}[{LANG_SHORT}]', key):
+        try:
+            v = kf.get_string(group, k)
+        except Exception:  # noqa: BLE001
+            v = None
+        if v:
+            return v.strip()
+    return ''
+
+
+def pick_category(cats):
+    tokens = [c.strip() for c in (cats or '').split(';') if c.strip()]
+    for needle, cid in CATEGORY_MAP:
+        for t in tokens:
+            if t == needle or t.startswith(needle + '-'):
+                return cid
+    return 'other'
+
+
+def load_apps():
+    apps, seen_ids = [], set()
+    for d in desktop_dirs():
+        try:
+            entries = sorted(d.iterdir(), key=lambda p: p.name.lower())
+        except Exception:  # noqa: BLE001
+            continue
+        for path in entries:
+            if path.suffix != '.desktop' or not path.is_file():
+                continue
+            if path.name in seen_ids:
+                continue
+            try:
+                kf = GLib.KeyFile.new()
+                kf.load_from_file(str(path), GLib.KeyFileFlags.NONE)
+                if kf_get(kf, 'Desktop Entry', 'Type') != 'Application':
+                    continue
+                if kf_bool(kf, 'Desktop Entry', 'NoDisplay') or kf_bool(kf, 'Desktop Entry', 'Hidden'):
+                    continue
+                only = kf_get(kf, 'Desktop Entry', 'OnlyShowIn')
+                if only and 'driftwm' not in [x.strip() for x in only.split(';')]:
+                    continue
+                notshow = kf_get(kf, 'Desktop Entry', 'NotShowIn')
+                if notshow and 'driftwm' in [x.strip() for x in notshow.split(';')]:
+                    continue
+                name = kf_get(kf, 'Desktop Entry', 'Name')
+                exec_line = kf_get(kf, 'Desktop Entry', 'Exec')
+                if not name or not exec_line:
+                    continue
+                terminal = kf_bool(kf, 'Desktop Entry', 'Terminal')
+                try_exec = kf_get(kf, 'Desktop Entry', 'TryExec')
+                if try_exec and not (shutil.which(try_exec) or os.path.exists(try_exec)):
+                    continue
+                cats = kf_get(kf, 'Desktop Entry', 'Categories')
+                argv = split_exec(exec_line)
+                if not argv:
+                    continue
+                if not terminal and not (shutil.which(argv[0]) or os.path.exists(argv[0])):
+                    continue
+                icon = kf_get(kf, 'Desktop Entry', 'Icon') or 'application-x-executable'
+                seen_ids.add(path.name)
+                apps.append(App(
+                    id=path.name,
+                    name=name,
+                    generic=kf_get(kf, 'Desktop Entry', 'GenericName'),
+                    comment=kf_get(kf, 'Desktop Entry', 'Comment'),
+                    keywords=kf_get(kf, 'Desktop Entry', 'Keywords'),
+                    categories=cats,
+                    icon=icon,
+                    exec=argv,
+                    terminal=terminal,
+                    path=str(path),
+                ))
+            except Exception:  # noqa: BLE001
+                continue
+    apps.sort(key=lambda a: a.name.casefold())
+    return apps
+
+
+# ---------------------------------------------------------------------------
+#  Нечёткий поиск (fzf-подобный)
+# ---------------------------------------------------------------------------
+def fuzzy_score_one(query, text):
+    """Вернуть score (>0) или None, если query не подпоследовательность text."""
+    if not query:
+        return 0
+    q, t = query.casefold(), text.casefold()
+    if q == t:
+        return 1000
+    idx = t.find(q)
+    if idx == 0:
+        return 800 + min(len(q) * 6, 120)
+    if idx > 0:
+        bonus = 300 if (idx == 0 or t[idx - 1] in ' -_/(' or text[idx].isupper()) else 180
+        return bonus + min(len(q) * 4, 100) - min(idx, 40)
+    best = None
+    ti = 0
+    prev = -2
+    total = 0
+    for qi, ch in enumerate(q):
+        found = t.find(ch, ti)
+        if found == -1:
+            return None
+        if found == prev + 1:
+            total += 14
+        if found == 0 or t[found - 1] in ' -_/(' or text[found].isupper():
+            total += 9
+        if qi == 0 and found < 12:
+            total += 6 - found // 2
+        total -= min(found - prev - 1, 12)
+        prev = found
+        ti = found + 1
+    best = max(1, total + 8)
+    return best
+
+
+def match_score(app, tokens):
+    if not tokens:
+        return 0
+    total = 0
+    fields = [app.name, app.generic, app.comment, app.keywords, app.id]
+    for tok in tokens:
+        best = None
+        if app.name.casefold().startswith(tok):
+            best = 900
+        else:
+            for weight, field in zip((1.0, 0.62, 0.45, 0.4, 0.5), fields):
+                if not field:
+                    continue
+                sc = fuzzy_score_one(tok, field)
+                if sc is not None:
+                    val = sc * weight
+                    if best is None or val > best:
+                        best = val
+        if best is None:
+            return None
+        total += best
+    return total
+
+
+# ---------------------------------------------------------------------------
+#  CSS
+# ---------------------------------------------------------------------------
+def build_css(accent, design='liquid-glass'):
+    eff_hex = '#e6e8ee' if design == 'monochrome' else accent
+    eff = hex_to_rgb(eff_hex)
+    a28 = rgba(eff, 0.28)
+    a92 = rgba(eff, 0.92)
+    base = """
+* { font-family: Inter, "JetBrainsMono Nerd Font", "Adwaita Sans", sans-serif; }
+window.launcher-root { background-color: transparent; }
+.dim { background-color: rgba(0, 0, 0, 0.28); }
+
+/* Жидкое стекло: нейтральная полупрозрачная база (без синевы и градиентов),
+   глянцевый блик сверху, тонкая светлая кромка и мягкая тень. */
+.panel {
+  background-color: rgba(24, 24, 26, 0.46);
+  border: 1px solid rgba(255, 255, 255, 0.30);
+  border-radius: 32px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.62),
+              inset 0 -1px 0 rgba(255, 255, 255, 0.12),
+              inset 0 0 30px rgba(255, 255, 255, 0.045),
+              0 26px 70px rgba(0, 0, 0, 0.52);
+}
+
+.search-wrap {
+  margin: 16px 16px 12px 16px;
+  background-color: rgba(255, 255, 255, 0.085);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  padding: 4px 18px 4px 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38);
+}
+.search-wrap:focus-within {
+  background-color: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.44);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.46),
+              0 0 0 3px rgba(255, 255, 255, 0.07);
+}
+.search-icon { color: rgba(255, 255, 255, 0.82); margin-right: 10px; }
+.search-placeholder { color: rgba(255, 255, 255, 0.44); font-size: 18px; font-weight: 500; }
+entry.search {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  color: #f7f7f9;
+  font-size: 18px;
+  font-weight: 500;
+  padding: 10px 0 10px 0;
+  caret-color: #ffffff;
+  min-height: 26px;
+}
+entry.search selection { background-color: rgba(255, 255, 255, 0.30); color: #ffffff; }
+.esc-hint { color: rgba(255, 255, 255, 0.38); font-size: 11px; font-weight: 600; margin-left: 6px; }
+
+.divider { background-color: rgba(255, 255, 255, 0.085); min-height: 1px; }
+
+.apps-scroll { padding: 10px 10px 6px 14px; }
+.apps-scroll scrollbar slider {
+  background-color: rgba(255, 255, 255, 0.15);
+  border-radius: 6px;
+  min-width: 5px;
+}
+list.apps, list.apps row { background-color: transparent; }
+list.apps row {
+  padding: 0;
+  margin: 0 0 4px 0;
+  border-radius: 16px;
+  border: 1px solid transparent;
+}
+list.apps row:hover { background-color: rgba(255, 255, 255, 0.075); }
+list.apps row:selected {
+  background-color: rgba(255, 255, 255, 0.19);
+  border-color: rgba(255, 255, 255, 0.42);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.46);
+}
+.app-card { padding: 7px 12px 7px 9px; }
+.icon-tile {
+  background-color: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 11px;
+  padding: 6px;
+  min-width: 34px;
+  min-height: 34px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+list.apps row:selected .icon-tile {
+  background-color: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.30);
+}
+.app-name { color: #f7f7f9; font-size: 13px; font-weight: 600; }
+.app-comment { color: rgba(255, 255, 255, 0.46); font-size: 11px; font-weight: 500; }
+
+.empty-box { padding: 36px; }
+.empty-icon { color: rgba(255, 255, 255, 0.28); margin-bottom: 10px; }
+.empty-title { color: rgba(255, 255, 255, 0.90); font-size: 16px; font-weight: 600; }
+.empty-sub { color: rgba(255, 255, 255, 0.46); font-size: 12px; }
+
+/* Нижняя панель вкладок-категорий — тоже жидкое стекло */
+.tabs-wrap {
+  margin: 4px 14px 14px 14px;
+  background-color: rgba(255, 255, 255, 0.065);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  padding: 4px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34),
+              inset 0 -1px 0 rgba(255, 255, 255, 0.06),
+              0 6px 18px rgba(0, 0, 0, 0.20);
+}
+.tabs-box, .tabs-box flowboxchild { background-color: transparent; padding: 0; }
+button.tab {
+  background-color: transparent;
+  background-image: none;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  box-shadow: none;
+  padding: 6px 12px;
+  margin: 0;
+  min-height: 0;
+  color: rgba(255, 255, 255, 0.68);
+  font-size: 12px;
+  font-weight: 600;
+  text-shadow: none;
+  outline: none;
+}
+button.tab:hover { background-color: rgba(255, 255, 255, 0.09); color: #ffffff; }
+button.tab.active {
+  background-color: rgba(255, 255, 255, 0.24);
+  border-color: rgba(255, 255, 255, 0.46);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.58);
+}
+"""
+    extra = []
+    if design == 'liquid-glass':
+        extra.append(f"""
+.search-wrap:focus-within {{ border-color: {a92}; }}
+list.apps row:selected {{ background-color: {a28}; border-color: {a92}; }}
+button.tab.active {{ background-color: {a28}; border-color: {a92}; }}
+""")
+    elif design == 'material-you':
+        surface = rgba(hex_to_rgb(mix_hex('#121424', eff_hex, 0.16)), 0.94)
+        border = rgba(eff, 0.32)
+        extra.append(f"""
+.panel {{
+  background-color: {surface};
+  background-image: none;
+  border: 1px solid {border};
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}}
+.search-wrap {{ background-color: {rgba(eff, 0.10)}; border-color: {border}; box-shadow: none; }}
+.search-wrap:focus-within {{ border-color: {a92}; box-shadow: 0 0 0 3px {rgba(eff, 0.14)}; }}
+.tabs-wrap {{ background-color: {rgba(eff, 0.08)}; border-color: {border}; box-shadow: none; }}
+list.apps row:hover {{ background-color: {rgba(eff, 0.14)}; }}
+list.apps row:selected {{ background-color: {a28}; border-color: {a92}; box-shadow: none; }}
+.icon-tile {{ background-color: {rgba(eff, 0.12)}; border-color: {rgba(eff, 0.28)}; box-shadow: none; }}
+list.apps row:selected .icon-tile {{ background-color: {rgba(eff, 0.20)}; border-color: {rgba(eff, 0.48)}; }}
+button.tab:hover {{ background-color: {rgba(eff, 0.14)}; }}
+button.tab.active {{ background-color: {a28}; border-color: {a92}; box-shadow: none; }}
+""")
+    elif design == 'apple-aqua':
+        surface = rgba(hex_to_rgb(mix_hex('#0b2a45', eff_hex, 0.12)), 0.92)
+        extra.append(f"""
+.panel {{
+  background-color: {surface};
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.36) 0%, rgba(255, 255, 255, 0.12) 40%, rgba(190, 230, 255, 0.14) 100%);
+  border: 1px solid rgba(205, 238, 255, 0.55);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.74), inset 0 -1px 0 rgba(140, 210, 255, 0.26);
+}}
+.search-wrap {{ background-color: rgba(255, 255, 255, 0.12); border-color: rgba(205, 238, 255, 0.42); }}
+.search-wrap:focus-within {{ border-color: {a92}; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 0 0 3px {rgba(eff, 0.12)}; }}
+.tabs-wrap {{ background-color: rgba(255, 255, 255, 0.10); border-color: rgba(205, 238, 255, 0.42);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.50), 0 6px 18px rgba(0, 0, 0, 0.20); }}
+list.apps row:hover {{ background-color: {rgba(eff, 0.16)}; }}
+list.apps row:selected {{ background-color: {a28}; border-color: rgba(220, 245, 255, 0.72); }}
+.icon-tile {{ background-color: rgba(255, 255, 255, 0.14); border-color: rgba(205, 238, 255, 0.35); }}
+list.apps row:selected .icon-tile {{ background-color: {rgba(eff, 0.22)}; border-color: rgba(220, 245, 255, 0.60); }}
+button.tab.active {{ background-color: {a28}; border-color: rgba(220, 245, 255, 0.72); }}
+""")
+    elif design == 'monochrome':
+        extra.append(f"""
+.panel {{
+  background-color: {rgba(hex_to_rgb('#121316'), 0.94)};
+  background-image: none;
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  box-shadow: none;
+}}
+.search-wrap {{ background-color: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.18); box-shadow: none; }}
+.search-wrap:focus-within {{ border-color: rgba(255, 255, 255, 0.45); box-shadow: none; }}
+.divider {{ background-color: rgba(255, 255, 255, 0.12); }}
+.tabs-wrap {{ background-color: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.18); box-shadow: none; }}
+list.apps row:hover {{ background-color: rgba(255, 255, 255, 0.10); }}
+list.apps row:selected {{ background-color: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.45); box-shadow: none; }}
+.icon-tile {{ background-color: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.16); box-shadow: none; }}
+list.apps row:selected .icon-tile {{ background-color: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.35); }}
+.app-name, .empty-title {{ color: #ffffff; }}
+.app-comment, .empty-sub {{ color: rgba(255, 255, 255, 0.62); }}
+button.tab {{ color: rgba(255, 255, 255, 0.72); }}
+button.tab:hover {{ background-color: rgba(255, 255, 255, 0.10); }}
+button.tab.active {{ background-color: rgba(255, 255, 255, 0.22); border-color: rgba(255, 255, 255, 0.50); box-shadow: none; }}
+""")
+    return base + ''.join(extra)
+
+
+def make_icon(name, size, fallback='application-x-executable'):
+    """Gtk.Image по имени темы или пути к файлу значка."""
+    theme = Gtk.IconTheme.get_default()
+    if name and os.path.isabs(name) and os.path.exists(name):
+        try:
+            pb = GdkPixbuf.Pixbuf.new_from_file_at_size(name, size, size)
+            return Gtk.Image.new_from_pixbuf(pb)
+        except Exception:  # noqa: BLE001
+            pass
+    if name and theme.has_icon(name):
+        return _sized_icon(theme, name, size)
+    return _sized_icon(theme, fallback, size)
+
+
+def _sized_icon(theme, name, size):
+    try:
+        info = theme.lookup_icon(name, size, Gtk.IconLookupFlags.FORCE_SIZE)
+        if info is not None:
+            pb = info.load_icon()
+            if pb is not None:
+                if pb.get_width() != size or pb.get_height() != size:
+                    pb = pb.scale_simple(size, size, GdkPixbuf.InterpType.BILINEAR)
+                return Gtk.Image.new_from_pixbuf(pb)
+    except Exception:  # noqa: BLE001
+        pass
+    img = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.DIALOG)
+    img.set_pixel_size(size)
+    return img
+
+
+class Launcher:
+    def __init__(self):
+        self.design, self.accent = load_appearance()
+        self.apps = load_apps()
+        self.cur_cat = 'all'
+        self.query = ''
+        self.visible = []
+        self._search_timer = 0
+        self._building = False
+        self._closing = False
+
+        self._build_css()
+        self._build_window()
+        self._build_ui()
+        self._fill_categories()
+        self._refresh()
+
+    # ---------------------------------------------------------------- CSS
+    def _build_css(self):
+        provider = Gtk.CssProvider()
+        try:
+            provider.load_from_data(build_css(self.accent, self.design).encode('utf-8'))
+        except Exception as e:  # noqa: BLE001
+            print(f'driftwm-launcher: CSS: {e}', file=sys.stderr)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    # ------------------------------------------------------------- window
+    def _build_window(self):
+        self.win = Gtk.Window(title='driftwm-launcher')
+        self.win.set_decorated(False)
+        self.win.set_app_paintable(True)
+        self.win.set_skip_taskbar_hint(True)
+        self.win.set_skip_pager_hint(True)
+        self.win.get_style_context().add_class('launcher-root')
+        screen = self.win.get_screen()
+        visual = screen.get_rgba_visual()
+        if visual is not None:
+            self.win.set_visual(visual)
+
+        if GtkLayerShell is not None:
+            try:
+                GtkLayerShell.init_for_window(self.win)
+                GtkLayerShell.set_namespace(self.win, 'driftwm-launcher')
+                GtkLayerShell.set_layer(self.win, GtkLayerShell.Layer.OVERLAY)
+                for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM,
+                             GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
+                    GtkLayerShell.set_anchor(self.win, edge, True)
+                GtkLayerShell.set_keyboard_mode(self.win, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+                GtkLayerShell.set_exclusive_zone(self.win, 0)
+            except Exception as e:  # noqa: BLE001
+                print(f'driftwm-launcher: layer-shell: {e}', file=sys.stderr)
+        else:
+            # запасной режим без gtk-layer-shell (обычное окно)
+            self.win.set_default_size(600, 660)
+
+        self.win.connect('destroy', Gtk.main_quit)
+        self.win.connect('key-press-event', self._on_key)
+        self.win.connect('delete-event', lambda *a: self._close() or True)
+
+    # ------------------------------------------------------------------ UI
+    def _build_ui(self):
+        overlay = Gtk.Overlay()
+        self.win.add(overlay)
+
+        dim = Gtk.EventBox()
+        dim.get_style_context().add_class('dim')
+        dim.set_visible_window(True)
+        dim.connect('button-press-event', lambda *a: self._close() or True)
+        overlay.add(dim)
+
+        # Компактная вертикальная панель: поиск сверху, программы в центре,
+        # панель вкладок-категорий внизу.
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        panel.get_style_context().add_class('panel')
+        panel.set_size_request(600, 660)
+        panel.set_halign(Gtk.Align.CENTER)
+        panel.set_valign(Gtk.Align.CENTER)
+        overlay.add_overlay(panel)
+        overlay.set_overlay_pass_through(dim, False)
+        self.panel = panel
+
+        # --- Поиск (верхняя часть)
+        search_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        search_wrap.get_style_context().add_class('search-wrap')
+        search_icon = Gtk.Image.new_from_icon_name('system-search-symbolic', Gtk.IconSize.LARGE_TOOLBAR)
+        search_icon.set_pixel_size(20)
+        search_icon.set_valign(Gtk.Align.CENTER)
+        search_icon.get_style_context().add_class('search-icon')
+        search_wrap.pack_start(search_icon, False, False, 0)
+
+        self.entry = Gtk.Entry()
+        self.entry.get_style_context().add_class('search')
+        self.entry.set_has_frame(False)
+        self.entry.connect('changed', self._on_search_changed)
+        self.entry.connect('activate', self._on_entry_activate)
+        self.entry.connect('icon-press', self._on_clear_icon)
+        self.entry.connect('key-press-event', self._on_entry_key)
+
+        entry_overlay = Gtk.Overlay()
+        entry_overlay.set_hexpand(True)
+        entry_overlay.add(self.entry)
+        self.placeholder = Gtk.Label(label='Поиск приложений…')
+        self.placeholder.get_style_context().add_class('search-placeholder')
+        self.placeholder.set_halign(Gtk.Align.START)
+        self.placeholder.set_valign(Gtk.Align.CENTER)
+        self.placeholder.set_margin_start(2)
+        self.placeholder.set_can_focus(False)
+        entry_overlay.add_overlay(self.placeholder)
+        entry_overlay.set_overlay_pass_through(self.placeholder, True)
+        search_wrap.pack_start(entry_overlay, True, True, 0)
+
+        hint = Gtk.Label(label='esc')
+        hint.get_style_context().add_class('esc-hint')
+        hint.set_valign(Gtk.Align.CENTER)
+        search_wrap.pack_end(hint, False, False, 0)
+        panel.pack_start(search_wrap, False, False, 0)
+
+        div = Gtk.Box()
+        div.get_style_context().add_class('divider')
+        panel.pack_start(div, False, False, 0)
+
+        # --- Центр: вертикальный список программ
+        self.apps_stack = Gtk.Stack()
+        self.apps_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.apps_stack.set_transition_duration(120)
+        self.apps_stack.set_hexpand(True)
+        self.apps_stack.set_vexpand(True)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.get_style_context().add_class('apps-scroll')
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_vexpand(True)
+        scroll.set_hexpand(True)
+        self.apps_list = Gtk.ListBox()
+        self.apps_list.get_style_context().add_class('apps')
+        self.apps_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.apps_list.set_activate_on_single_click(True)
+        self.apps_list.set_valign(Gtk.Align.START)
+        self.apps_list.set_halign(Gtk.Align.FILL)
+        self.apps_list.set_can_focus(True)
+        self.apps_list.connect('row-activated', self._on_row_activated)
+        self.apps_list.connect('selected-rows-changed', self._on_selection_changed)
+        self.apps_list.connect('key-press-event', self._on_list_key)
+        scroll.add(self.apps_list)
+        self.scroll = scroll
+        self.apps_stack.add_named(scroll, 'apps')
+
+        empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        empty.get_style_context().add_class('empty-box')
+        empty.set_valign(Gtk.Align.CENTER)
+        empty.set_halign(Gtk.Align.CENTER)
+        eicon = Gtk.Image.new_from_icon_name('system-search-symbolic', Gtk.IconSize.DIALOG)
+        eicon.set_pixel_size(48)
+        eicon.get_style_context().add_class('empty-icon')
+        etitle = Gtk.Label(label='Ничего не найдено')
+        etitle.get_style_context().add_class('empty-title')
+        esub = Gtk.Label(label='Измените запрос или выберите другую вкладку')
+        esub.get_style_context().add_class('empty-sub')
+        empty.pack_start(eicon, False, False, 0)
+        empty.pack_start(etitle, False, False, 0)
+        empty.pack_start(esub, False, False, 0)
+        self.apps_stack.add_named(empty, 'empty')
+        panel.pack_start(self.apps_stack, True, True, 0)
+
+        # --- Нижняя панель вкладок (категории) в стиле жидкого стекла
+        tabs_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        tabs_wrap.get_style_context().add_class('tabs-wrap')
+        tabs_wrap.set_halign(Gtk.Align.FILL)
+        self.tabs_box = Gtk.FlowBox()
+        self.tabs_box.get_style_context().add_class('tabs-box')
+        self.tabs_box.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.tabs_box.set_homogeneous(False)
+        self.tabs_box.set_max_children_per_line(12)
+        self.tabs_box.set_row_spacing(2)
+        self.tabs_box.set_column_spacing(2)
+        self.tabs_box.set_halign(Gtk.Align.FILL)
+        self.tabs_box.set_valign(Gtk.Align.CENTER)
+        tabs_wrap.pack_start(self.tabs_box, True, True, 0)
+        panel.pack_end(tabs_wrap, False, False, 0)
+
+        self._tab_buttons = {}
+        self._cat_order = [c[0] for c in CATEGORIES]
+
+    # ------------------------------------------------------------ categories
+    def _cat_counts(self):
+        counts = {c[0]: 0 for c in CATEGORIES}
+        for app in self.apps:
+            counts[self._app_cat(app)] += 1
+            counts['all'] += 1
+        return counts
+
+    @staticmethod
+    def _app_cat(app):
+        return pick_category(app.categories)
+
+    def _fill_categories(self):
+        counts = self._cat_counts()
+        for cid, title, _icon in CATEGORIES:
+            if cid != 'all' and counts.get(cid, 0) == 0:
+                continue
+            btn = Gtk.Button(label=title)
+            btn.set_relief(Gtk.ReliefStyle.NONE)
+            btn.set_can_focus(False)
+            btn.set_focus_on_click(False)
+            btn.get_style_context().add_class('tab')
+            btn.connect('clicked', self._on_tab_clicked, cid)
+            self.tabs_box.add(btn)
+            self._tab_buttons[cid] = btn
+        btn = self._tab_buttons.get('all')
+        if btn is not None:
+            btn.get_style_context().add_class('active')
+        self.tabs_box.show_all()
+
+    def _on_tab_clicked(self, _btn, cid):
+        self._select_category(cid, focus_entry=True, scroll_tab=False)
+
+    def _select_category(self, cid, focus_entry=False, scroll_tab=True):
+        if cid not in self._tab_buttons:
+            return
+        if cid != self.cur_cat:
+            old = self._tab_buttons.get(self.cur_cat)
+            if old is not None:
+                old.get_style_context().remove_class('active')
+            self.cur_cat = cid
+            btn = self._tab_buttons[cid]
+            btn.get_style_context().add_class('active')
+            self._refresh()
+        if focus_entry:
+            self.entry.grab_focus()
+
+    # ---------------------------------------------------------------- refresh
+    def _on_search_changed(self, entry):
+        if self._search_timer:
+            GLib.source_remove(self._search_timer)
+        self.query = entry.get_text()
+        if hasattr(self, 'placeholder'):
+            self.placeholder.set_visible(not self.query)
+        icon = 'edit-clear-symbolic' if self.query else None
+        entry.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY, icon)
+        if icon:
+            entry.set_icon_activatable(Gtk.EntryIconPosition.SECONDARY, True)
+        self._search_timer = GLib.timeout_add(35, self._apply_search)
+
+    def _apply_search(self):
+        self._search_timer = 0
+        self._refresh()
+        return False
+
+    def _on_clear_icon(self, entry, pos, event):
+        entry.set_text('')
+        entry.grab_focus()
+
+    def _refresh(self):
+        tokens = [t for t in self.query.casefold().split() if t]
+        items = []
+        for app in self.apps:
+            if self.cur_cat != 'all' and self._app_cat(app) != self.cur_cat:
+                continue
+            sc = match_score(app, tokens)
+            if sc is None:
+                continue
+            app.score = sc
+            items.append(app)
+        if tokens:
+            items.sort(key=lambda a: (-a.score, a.name.casefold()))
+        else:
+            items.sort(key=lambda a: a.name.casefold())
+        self.visible = items
+        self._rebuild_list(items)
+
+    def _rebuild_list(self, items):
+        self._building = True
+        for child in self.apps_list.get_children():
+            self.apps_list.remove(child)
+            child.destroy()
+        if not items:
+            self.apps_stack.set_visible_child_name('empty')
+            self._building = False
+            return
+        for app in items:
+            row = Gtk.ListBoxRow()
+            row.app = app
+            card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=11)
+            card.get_style_context().add_class('app-card')
+            tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            tile.get_style_context().add_class('icon-tile')
+            tile.set_valign(Gtk.Align.CENTER)
+            ic = make_icon(app.icon, 26)
+            ic.set_valign(Gtk.Align.CENTER)
+            ic.set_halign(Gtk.Align.CENTER)
+            tile.pack_start(ic, True, True, 0)
+            card.pack_start(tile, False, False, 0)
+
+            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            text.set_valign(Gtk.Align.CENTER)
+            text.set_hexpand(True)
+            name = Gtk.Label(label=app.name)
+            name.set_halign(Gtk.Align.START)
+            name.set_ellipsize(Pango.EllipsizeMode.END)
+            name.set_max_width_chars(34)
+            name.get_style_context().add_class('app-name')
+            sub = app.comment or app.generic or 'Приложение'
+            comment = Gtk.Label(label=sub)
+            comment.set_halign(Gtk.Align.START)
+            comment.set_ellipsize(Pango.EllipsizeMode.END)
+            comment.set_max_width_chars(44)
+            comment.get_style_context().add_class('app-comment')
+            text.pack_start(name, False, False, 0)
+            text.pack_start(comment, False, False, 0)
+            card.pack_start(text, True, True, 0)
+            row.add(card)
+            self.apps_list.add(row)
+        self.apps_list.show_all()
+        self.apps_stack.set_visible_child_name('apps')
+        self._building = False
+        first = self.apps_list.get_row_at_index(0)
+        if first is not None:
+            self.apps_list.select_row(first)
+        self.scroll.get_vadjustment().set_value(0)
+
+    def _on_selection_changed(self, lb):
+        if self._building:
+            return
+        row = lb.get_selected_row()
+        if row is None:
+            return
+        alloc = row.get_allocation()
+        vadj = self.scroll.get_vadjustment()
+        top, bottom = alloc.y, alloc.y + alloc.height + 6
+        if top < vadj.get_value():
+            vadj.set_value(top)
+        elif bottom > vadj.get_value() + vadj.get_page_size():
+            vadj.set_value(max(0, bottom - vadj.get_page_size()))
+
+    # --------------------------------------------------------------- events
+    def _cycle_category(self, step):
+        present = [cid for cid in self._cat_order if cid in self._tab_buttons]
+        if not present:
+            return
+        try:
+            idx = present.index(self.cur_cat)
+        except ValueError:
+            idx = 0
+        nxt = present[(idx + step) % len(present)]
+        self._select_category(nxt, focus_entry=False, scroll_tab=True)
+
+    def _on_entry_activate(self, entry):
+        self._launch_selected()
+
+    def _on_row_activated(self, lb, row):
+        app = getattr(row, 'app', None)
+        if app is not None:
+            self._launch(app)
+
+    def _on_entry_key(self, widget, event):
+        kv = event.keyval
+        if kv in (Gdk.KEY_Down, Gdk.KEY_KP_Down):
+            self._focus_list()
+            return True
+        if kv in (Gdk.KEY_Up, Gdk.KEY_KP_Up):
+            return True
+        if kv == Gdk.KEY_Page_Down:
+            self._cycle_category(1)
+            return True
+        if kv == Gdk.KEY_Page_Up:
+            self._cycle_category(-1)
+            return True
+        return False
+
+    def _focus_list(self):
+        if not self.visible:
+            return
+        if self.apps_list.get_selected_row() is None:
+            first = self.apps_list.get_row_at_index(0)
+            if first is not None:
+                self.apps_list.select_row(first)
+        self.apps_list.grab_focus()
+
+    def _on_list_key(self, widget, event):
+        kv = event.keyval
+        if kv in (Gdk.KEY_Up, Gdk.KEY_KP_Up):
+            row = self.apps_list.get_selected_row()
+            if row is not None and row.get_index() == 0:
+                self.entry.grab_focus()
+                self.entry.set_position(-1)
+                return True
+        if kv in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            self._launch_selected()
+            return True
+        # Печать при фокусе в списке — сразу в поиск
+        if event.string and event.string.isprintable() and not (event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK)):
+            self.entry.grab_focus()
+            self.entry.set_position(-1)
+            self.entry.insert_text(event.string, -1)
+            return True
+        return False
+
+    def _on_key(self, widget, event):
+        kv = event.keyval
+        if kv == Gdk.KEY_Escape:
+            self._close()
+            return True
+        if kv == Gdk.KEY_Tab:
+            self._cycle_category(1)
+            return True
+        if kv == Gdk.KEY_ISO_Left_Tab:
+            self._cycle_category(-1)
+            return True
+        if not self.entry.is_focus() and not self.apps_list.is_focus():
+            if event.string and event.string.isprintable() and not (event.state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK)):
+                self.entry.grab_focus()
+                self.entry.set_position(-1)
+                self.entry.insert_text(event.string, -1)
+                return True
+            if kv in (Gdk.KEY_Down, Gdk.KEY_KP_Down):
+                self._focus_list()
+                return True
+        return False
+
+    # --------------------------------------------------------------- launch
+    def _launch_selected(self):
+        row = self.apps_list.get_selected_row()
+        if row is not None:
+            app = getattr(row, 'app', None)
+            if app is not None:
+                self._launch(app)
+            return
+        if self.visible:
+            self._launch(self.visible[0])
+
+    def _launch(self, app):
+        argv = list(app.exec)
+        if not argv:
+            return
+        if app.terminal:
+            term = os.environ.get('TERMINAL') or 'kitty'
+            term_argv = shlex.split(term)
+            argv = term_argv + ['-e'] + argv
+        # убрать возможные переменные вида VAR=value в начале
+        env = os.environ.copy()
+        while argv and '=' in argv[0] and not argv[0].startswith('/') and not argv[0].startswith('.'):
+            k, _, v = argv[0].partition('=')
+            if k.isidentifier():
+                env[k] = v
+                argv.pop(0)
+            else:
+                break
+        if not argv:
+            return
+        self._close(quit_after=False)
+        try:
+            subprocess.Popen(argv, start_new_session=True, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             close_fds=True, env=env, cwd=str(HOME))
+        except Exception as e:  # noqa: BLE001
+            print(f'driftwm-launcher: не удалось запустить {argv[0]}: {e}', file=sys.stderr)
+            try:
+                subprocess.Popen(['notify-send', '-a', 'Лаунчер', 'Не удалось запустить',
+                                  f'{app.name}: {e}'], start_new_session=True,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+            except Exception:  # noqa: BLE001
+                pass
+        Gtk.main_quit()
+
+    # ---------------------------------------------------------------- close
+    def _close(self, quit_after=True):
+        if self._closing:
+            return
+        self._closing = True
+        try:
+            self.win.hide()
+        except Exception:  # noqa: BLE001
+            pass
+        if quit_after:
+            Gtk.main_quit()
+
+    def run(self):
+        self.win.show_all()
+        self.entry.grab_focus()
+        self.win.present()
+        Gtk.main()
+
+
+# ---------------------------------------------------------------------------
+#  Точка входа
+# ---------------------------------------------------------------------------
+def pid_file():
+    rd = os.environ.get('XDG_RUNTIME_DIR') or '/tmp'
+    return Path(rd) / f'driftwm-launcher-{os.getuid()}.pid'
+
+
+def existing_instance(pidpath):
+    try:
+        pid = int(pidpath.read_text().strip())
+        os.kill(pid, 0)
+        cmdline = Path(f'/proc/{pid}/cmdline').read_bytes().decode('utf-8', 'ignore')
+        if 'driftwm-launcher' in cmdline:
+            return pid
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def main():
+    if '--help' in sys.argv or '-h' in sys.argv:
+        print('driftwm-launcher — Spotlight-лаунчер для driftwm\n'
+              '  Super+Space / Super+D — открыть/закрыть\n'
+              '  --list  вывести найденные приложения и выйти')
+        return 0
+    if '--version' in sys.argv:
+        print('driftwm-launcher 1.0')
+        return 0
+    if '--list' in sys.argv:
+        for a in load_apps():
+            print(f'{a.name:32} {pick_category(a.categories):10} {a.id}')
+        return 0
+
+    if not (os.environ.get('WAYLAND_DISPLAY') or os.environ.get('DISPLAY')):
+        print('driftwm-launcher: нет Wayland/X-дисплея (WAYLAND_DISPLAY не задан)', file=sys.stderr)
+        return 1
+
+    pidpath = pid_file()
+    old = existing_instance(pidpath)
+    if old:
+        try:
+            os.kill(old, signal.SIGTERM)
+        except Exception:  # noqa: BLE001
+            pass
+        return 0
+    try:
+        pidpath.write_text(str(os.getpid()))
+    except Exception:  # noqa: BLE001
+        pass
+
+    # на SIGTERM/SIGINT — аккуратно закрыться
+    try:
+        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda *a: (Gtk.main_quit(), False)[1])
+        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda *a: (Gtk.main_quit(), False)[1])
+    except Exception:  # noqa: BLE001
+        pass
+
+    launcher = Launcher()
+
+    def cleanup():
+        try:
+            if pidpath.exists() and pidpath.read_text().strip() == str(os.getpid()):
+                pidpath.unlink()
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
+    try:
+        launcher.run()
+    finally:
+        cleanup()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
+EOF_BIN_LAUNCHER
+
 write_file "${DEST}/xdg-desktop-portal/driftwm-portals.conf" 644 <<'EOF_PORTALS_CONF'
 # Портал-бэкенды для сессии driftwm (файл читается xdg-desktop-portal, когда
 # XDG_CURRENT_DESKTOP=driftwm). Не влияет на KDE/Plasma: у них свой профиль.
@@ -7331,7 +8460,7 @@ cat <<'NOTE'
 
 Готово! Дальше — из текстовой консоли (TTY) этой машины, НЕ из SSH:
 
-  export TERMINAL=kitty LAUNCHER=fuzzel
+  export TERMINAL=kitty LAUNCHER=driftwm-launcher
   driftwm-session            # рекомендованный запуск (systemd --user + D-Bus)
   # или классически:
   dbus-run-session -- driftwm
@@ -7340,7 +8469,7 @@ cat <<'NOTE'
   export XDG_RUNTIME_DIR=/run/user/$(id -u)
 
 Liquid Glass панель (Waybar):
-  ✦                      — Spotlight (fuzzel)
+  ✦                      — лаунчер driftwm-launcher (поиск, категории, программы)
   слот окна (1-й)        — активное окно: app + заголовок; ЛКМ — фокус, ПКМ — закрыть, СКМ — stand-in
   слоты 2–4              — остальные открытые окна (ЛКМ — перейти, ПКМ — закрыть)
   CPU/RAM/°C (диск)      — статистика; ЛКМ — настройки
@@ -7354,7 +8483,7 @@ Liquid Glass панель (Waybar):
                              ~/.config/driftwm-shell/wallpaper.conf)
 
 Горячая шпаргалка:
-  Super+Space / Super+D  — Spotlight (fuzzel)
+  Super+Space / Super+D  — лаунчер driftwm-launcher
   Super+Return           — kitty
   Super+W                — Overview (zoom-to-fit)
   Super+1…4              — закладки-«столы», Super+Shift+1…4 — сохранить вид
@@ -7373,8 +8502,11 @@ Liquid Glass панель (Waybar):
   • в сессии driftwm переменные [env] (GTK_THEME=Adwaita:dark, QT_QPA_PLATFORMTHEME=generic,
     QT_STYLE_OVERRIDE=Fusion, XDG_CURRENT_DESKTOP=driftwm, пустые KDE_*) не дают темам Plasma
     попасть в приложения driftwm; портал-бэкенды — ~/.config/xdg-desktop-portal/driftwm-portals.conf.
-  • kitty и fuzzel в driftwm читают конфиги из ~/.config/driftwm-shell/ (kitty — через
-    KITTY_CONFIG_DIRECTORY, fuzzel — обёртка ~/.local/bin/driftwm-fuzzel), поэтому
-    ~/.config/kitty и ~/.config/fuzzel остаются вашими для KDE.
+  • Launcher driftwm-launcher (~/.local/bin/driftwm-launcher) — свой GTK3/layer-shell
+    лаунчер: поиск сверху, программы слева, категории справа; fuzzel остался только для
+    dmenu-меню (Wi-Fi/Bluetooth/обои/настройки). kitty и fuzzel в driftwm читают конфиги
+    из ~/.config/driftwm-shell/ (kitty — через KITTY_CONFIG_DIRECTORY, fuzzel — обёртка
+    ~/.local/bin/driftwm-fuzzel), поэтому ~/.config/kitty и ~/.config/fuzzel остаются
+    вашими для KDE.
 
 NOTE

@@ -34,14 +34,14 @@ adwaita-fonts adwaita-icon-theme jq librsvg libnotify`.
 | --- | --- |
 | `~/.config/driftwm/config.toml` | холст, физика, окна-«стекло», хоткеи, автозапуск, правило `[[outputs]]` для Virtual-1 |
 | `~/.config/waybar/config.jsonc`, `style.css` | верхняя стеклянная панель; `scripts/driftwm-canvas.sh` (живой статус через `driftwm msg --json subscribe`), `scripts/driftwm-bookmark.sh` |
-| `~/.config/driftwm-shell/fuzzel.ini` | Spotlight по центру (обёртка `driftwm-fuzzel`); `~/.config/fuzzel` не трогается |
+| `~/.config/driftwm-shell/fuzzel.ini` | меню Wi-Fi/Bluetooth/обои/настройки (обёртка `driftwm-fuzzel`); лаунчер — `driftwm-launcher`; `~/.config/fuzzel` не трогается |
 | `~/.config/driftwm-shell/kitty/kitty.conf` | Catppuccin Mocha, JetBrainsMono Nerd Font, `background_opacity 0.80` (через `KITTY_CONFIG_DIRECTORY`) |
 | `~/.config/swaync/config.json`, `style.css` | уведомления и центр уведомлений в том же стекле |
 | `~/Pictures/wallpapers/drift-macos.png` | обои «Drift Aurora» 2560×1600 (из `drift-macos.svg`, рендер `rsvg-convert`) |
 | `~/.config/waybar/scripts/driftwm-{windows,win-action,stats,weather,dnd,clock,canvas,bookmark}.sh` | модули панели: окна через `driftwm msg --json subscribe`, CPU/RAM/диск, погода (Open-Meteo), DND, русские часы, холст, закладки |
 | `~/.local/bin/driftwm-{wifi,bluetooth,wallpaper,settings,screenshot}.sh` | Wi-Fi- и Bluetooth-меню (fuzzel + nmcli/bluetoothctl), выбор обоев (swaybg/mpvpaper), центр настроек, скриншот |
 | `~/.config/driftwm-shell/wallpaper.conf` | выбранные обои: `TYPE=image|video` и `FILE=…` |
-| `~/.local/share/applications/driftwm-settings.desktop` | ярлык «Настройки driftwm» для Spotlight (fuzzel) |
+| `~/.local/share/applications/driftwm-settings.desktop` | ярлык «Настройки driftwm» для лаунчера |
 
 Обои рисует скрипт `driftwm-wallpaper.sh` из `autostart` (`swaybg` для картинки, `mpvpaper` для видео); driftwm фон не рисует (`[background] type = "none"`) — чистые обои без сетки и точек.
 Проверка конфига: `driftwm --check-config` → `Config OK`.
@@ -137,7 +137,7 @@ scale = 1.0
 ### Рекомендуемый способ — `driftwm-session`
 
 ```bash
-export TERMINAL=kitty LAUNCHER=fuzzel
+export TERMINAL=kitty LAUNCHER=driftwm-launcher
 driftwm-session
 ```
 
@@ -151,7 +151,7 @@ driftwm-session
 
 ```bash
 export XDG_RUNTIME_DIR=/run/user/$(id -u)      # на TTY обычно уже задан pam_systemd
-export TERMINAL=kitty LAUNCHER=fuzzel
+export TERMINAL=kitty LAUNCHER=driftwm-launcher
 dbus-run-session -- driftwm --backend udev
 ```
 
@@ -187,7 +187,7 @@ dbus-run-session -- driftwm --backend udev
 **Программы и сессия**
 | Клавиши | Действие |
 | --- | --- |
-| `Super+Space`, `Super+D` | Spotlight — fuzzel |
+| `Super+Space`, `Super+D` | Лаунчер `driftwm-launcher` |
 | `Super+Return` | kitty (Catppuccin Mocha, стекло) |
 | `Super+Shift+S` | скриншот области в буфер (`grim -g "$(slurp -d)" - \| wl-copy`) |
 | `Print` / `Shift+Print` / `Ctrl+Print` | весь экран / область / окно в буфер |
@@ -256,8 +256,9 @@ dbus-run-session -- driftwm --backend udev
    `us`, часы `14:40 · 29 Dec`. Нижнего таскбара нет.
 2. **Терминал.** `Super+Return` → kitty: Catppuccin Mocha, скругления 18 px,
    полупрозрачный фон с blur, тонкая светлая рамка. Подвигайте мышью за шапку/`Alt`+drag.
-3. **Spotlight.** `Super+Space` → по центру fuzzel: тёмное стекло, радиус 20,
-   «Поиск приложений…». Введите `kitty`, `Enter` — окно появится рядом.
+3. **Лаунчер.** `Super+Space` → панель `driftwm-launcher`: стекло, поиск сверху,
+   список программ с иконками, вкладки категорий внизу. Введите `kitty`, `Enter` —
+   окно появится рядом; `Esc` — закрыть.
 4. **Холст.** `Super+W` — Overview: зум ~24%, видны 5 якорных зон (центр + 4 угла
    ±1750); `Super+W` ещё раз — назад. `Super+1…4` — перелёт к углам; `Super+Shift+2`
    сохраняет текущий вид во 2-ю закладку (в панели «2» станет синей). `Super+A` — домой.
@@ -295,7 +296,7 @@ dotfiles/                      # те же файлы для чтения/пра
   driftwm/config.toml
   waybar/{config.jsonc,style.css,scripts/driftwm-canvas.sh,scripts/driftwm-bookmark.sh}
   driftwm-shell/fuzzel.ini  driftwm-shell/kitty/kitty.conf  swaync/{config.json,style.css}
-  xdg-desktop-portal/driftwm-portals.conf  bin/driftwm-fuzzel
+  xdg-desktop-portal/driftwm-portals.conf  bin/driftwm-{fuzzel,launcher}
   wallpapers/drift-macos.svg
 screenshots/                   # Liquid Glass: стол, части бара, меню, живые обои
 DRIFTWM-QEMU.md                # этот файл
@@ -332,7 +333,7 @@ DRIFTWM-QEMU.md                # этот файл
   `fuzzel` (радиус 26, глянцевая кромка), `kitty` (прозрачность 0.80 + blur),
   `driftwm` (`corner_radius 22`, `opacity 0.87/0.94`, `blur_radius 5`, `blur_strength 1.35`,
   ярче кромка `#ffffff4d`).
-- **Слева** — ✦ (Spotlight), слот активного окна (`app · заголовок`, ширина ограничена),
+- **Слева** — ✦ (лаунчер), слот активного окна (`app · заголовок`, ширина ограничена),
   ещё два окна (`app`), затем капсула-стрелка `›` (при открытой панели поворачивается в `‹`):
   клик открывает вплотную под капсулой выпадающую панель с окнами, не влезшими в панель
   (ширина подстраивается под заголовки, высота — по числу окон; клик/Enter — перейти к окну,
@@ -353,7 +354,7 @@ DRIFTWM-QEMU.md                # этот файл
 
 | Элемент | ЛКМ | ПКМ | СКМ / колесо |
 | --- | --- | --- | --- |
-| ✦ | Spotlight (fuzzel) | — | — |
+| ✦ | Лаунчер `driftwm-launcher` | — | — |
 | окно 1 (активное) | перейти к окну (если stand-in — запустить) | закрыть | свернуть в stand-in |
 | окна 2–4 | перейти к окну | закрыть | — |
 | `󰻻 CPU 󰍛 RAM 󰋊 диск` | меню «Настройки» | — | — |
@@ -461,7 +462,7 @@ DRIFTWM-QEMU.md                # этот файл
 
 ## 7. Приложение «Настройки driftwm» (полноценное окно)
 
-Открывается шестерёнкой `󰒓` в панели, кликом по капсуле статистики, из Spotlight (fuzzel →
+Открывается шестерёнкой `󰒓` в панели, кликом по капсуле статистики, из лаунчера (`driftwm-launcher` →
 «Настройки driftwm»), из быстрого меню `~/.local/bin/driftwm-settings.sh` («Открыть окно
 настроек…») или командой `driftwm-settings-app`. Можно открыть сразу на нужной странице:
 `driftwm-settings-app --page display` (страницы: `appearance`, `display`, `wifi`,
@@ -531,7 +532,8 @@ DRIFTWM-QEMU.md                # этот файл
   Breeze не попадают в приложения driftwm. Портал-бэкенды — `driftwm-portals.conf`
   (wlr + gtk), а не KDE-портал. Курсор задан в `[cursor]` driftwm.
 - **driftwm → KDE:** kitty в driftwm читает конфиг из `~/.config/driftwm-shell/kitty`
-  (`KITTY_CONFIG_DIRECTORY`), fuzzel — через `driftwm-fuzzel --config …`;
+  (`KITTY_CONFIG_DIRECTORY`), fuzzel — через `driftwm-fuzzel --config …`, а лаунчер
+  `driftwm-launcher` читает только `~/.config/driftwm-shell/appearance.json`;
   `~/.config/kitty` и `~/.config/fuzzel` остаются вашими для KDE. Ярлык
   «Настройки driftwm» помечен `OnlyShowIn=driftwm;` и в меню KDE не появляется.
 - **Сеть:** `setup_drift.sh` по умолчанию не переключает систему с `systemd-networkd` на

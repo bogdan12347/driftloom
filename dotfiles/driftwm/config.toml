@@ -30,7 +30,7 @@ restore_bookmarks = true
 # Приложения, запущенные driftwm, видят эти переменные.
 # @HOME@ подставляется установщиком setup_drift.sh в домашний каталог.
 TERMINAL = "kitty"
-LAUNCHER = "@HOME@/.local/bin/driftwm-fuzzel"
+LAUNCHER = "@HOME@/.local/bin/driftwm-launcher"
 # kitty в driftwm читает свой конфиг из ~/.config/driftwm-shell/kitty, а не из
 # ~/.config/kitty — тема driftwm не попадает в KDE и наоборот.
 KITTY_CONFIG_DIRECTORY = "@HOME@/.config/driftwm-shell/kitty"
@@ -187,8 +187,8 @@ path = "xwayland-satellite"
 # ---------------------------------------------------------------------------
 [keybindings]
 # --- Программы (Spotlight и терминал как в macOS) ---
-"mod+space" = "exec @HOME@/.local/bin/driftwm-fuzzel"   # Spotlight (fuzzel, конфиг driftwm)
-"mod+d" = "exec @HOME@/.local/bin/driftwm-fuzzel"       # дубль для привычки
+"mod+space" = "exec @HOME@/.local/bin/driftwm-launcher"   # Spotlight (свой лаунчер driftwm-launcher)
+"mod+d" = "exec @HOME@/.local/bin/driftwm-launcher"       # дубль для привычки
 "mod+return" = "exec kitty"         # терминал
 "mod+shift+r" = "reload-config"     # перечитать config.toml
 # --- Раскладка: тап Alt+Shift ---

@@ -2,7 +2,7 @@
 
 Оформление рабочего окружения для Wayland-композитора **driftwm** (бесконечный холст,
 Arch Linux): единая панель Waybar с четырьмя дизайнами и глубокой настройкой,
-Spotlight-лаунчер fuzzel, уведомления swaync, терминал kitty, обои (картинка или живое
+свой Spotlight-лаунчер `driftwm-launcher` (fuzzel остался для меню), уведомления swaync, терминал kitty, обои (картинка или живое
 видео), компактный плеер и полноценное приложение настроек.
 
 ![Рабочий стол](screenshots/desktop-liquid-glass-1920x1080.png)
@@ -26,7 +26,7 @@ Spotlight-лаунчер fuzzel, уведомления swaync, терминал
 
 ## Возможности
 
-- **Верхняя панель** (Waybar) — единая компактная центрированная строка капсул: при скрытии любого модуля остальные сдвигаются без пустых «дырок»; ✦ Spotlight, слот активного окна
+- **Верхняя панель** (Waybar) — единая компактная центрированная строка капсул: при скрытии любого модуля остальные сдвигаются без пустых «дырок»; ✦ лаунчер, слот активного окна
   (приложение + заголовок с ограничением ширины), ещё два открытых окна, стрелка «›»
   (поворачивается в «‹», когда открыта панель): вплотную под капсулой открывается
   выпадающая панель с окнами, не влезшими в панель (ширина по заголовкам, высота по числу окон),
@@ -35,6 +35,13 @@ Spotlight-лаунчер fuzzel, уведомления swaync, терминал
   `1 2 3 4`); справа — часы с русской датой, скриншот, обои, «не беспокоить», погода,
   значок мелодии `󰝚` (ЛКМ — компактный плеер под капсулой: трек, прогресс, prev/play-pause/next),
   сеть/Wi-Fi, Bluetooth, трей, раскладка, настройки.
+- **Свой лаунчер `driftwm-launcher`** (Python + GTK3 + gtk-layer-shell): компактная
+  стеклянная панель — поиск сверху, список программ с иконками и описанием, вкладки
+  категорий внизу; поиск нечёткий по названию, описанию, ключевым словам и `.desktop`-id.
+  Клавиатура: печатайте сразу, `↑↓`, `Enter`, `Tab`/`Shift+Tab`, `Esc`; мышь тоже
+  работает. Открывается по `Super+Space`, `Super+D` или ✦ в панели; повторный вызов
+  закрывает. Оформление следует выбранному дизайну и акценту из `appearance.json`;
+  fuzzel остался только для dmenu-меню (Wi-Fi, Bluetooth, обои, настройки).
 - **Wi-Fi и Bluetooth из панели**: меню сетей и устройств (fuzzel + `nmcli` /
   `bluetoothctl`), подключение с вводом пароля в стеклянном терминале.
 - **Обои**: галерея `~/Pictures/wallpapers`, выбор картинки или живого видео
@@ -54,7 +61,7 @@ Spotlight-лаунчер fuzzel, уведомления swaync, терминал
   - кнопка **«Тёмная тема везде»** — переводит GTK/GNOME/XDG, `settings.ini`,
     driftwm (GTK dark / Qt Fusion) и KDE Plasma (где установлено) в тёмное оформление.
 - **Liquid Glass** (и выбранный дизайн): waybar, всплывающие панели окон/плеера,
-  swaync, fuzzel, kitty, окна driftwm (скругления 22 px, blur, полупрозрачность,
+  driftwm-launcher, swaync, fuzzel (меню), kitty, окна driftwm (скругления 22 px, blur, полупрозрачность,
   глянцевые кромки).
 - **Не конфликтует с KDE/Plasma**: можно держать оба окружения в одной системе,
   темы не перетекают ни в одну сторону (подробности ниже).
@@ -142,7 +149,7 @@ driftwm сам запустит панель, уведомления и обои
 
 | Клавиши | Действие |
 | --- | --- |
-| `Super+Space`, `Super+D` | Spotlight (fuzzel в конфиге driftwm) |
+| `Super+Space`, `Super+D` | Лаунчер `driftwm-launcher` (fuzzel — только меню) |
 | `Super+Return` | kitty |
 | `Super+W` / `Super+Shift+W` | Overview `zoom-to-fit` / кластер активного окна |
 | `Super+A` / `Super+C` / `Super+X` | домой (0,0) / центрировать окно / окно под курсором |
@@ -160,7 +167,7 @@ driftwm сам запустит панель, уведомления и обои
 
 ## Настройки
 
-- Шестерёнка `⚙` в панели, капсула статистики, «Настройки driftwm» в Spotlight или
+- Шестерёнка `⚙` в панели, капсула статистики, «Настройки driftwm» в лаунчере или
   `driftwm-settings-app` (можно `--page display|wifi|bluetooth|audio|notifications|keyboard|system`).
 - Что можно настроить: **дизайн** (Liquid Glass / Material You / Apple Aqua / Монохром), **38 расцветок и свой цвет**, форма капсул (пилюля/скруглённые/квадраты), прозрачность и высота панели, **скрытие/возврат любого модуля панели**, обои (картинка/видео/галерея), кнопка **«Тёмная тема везде»** (GTK/GNOME/XDG/KDE),
   скругление и прозрачность окон, blur, скорость анимаций, фокус за курсором, прилипание; **экран: разрешение, частота обновления (Гц) и
@@ -184,7 +191,8 @@ driftwm сам запустит панель, уведомления и обои
   пустые `KDE_*`; порталы — `driftwm-portals.conf` (wlr + gtk), курсор — в `[cursor]`;
 - **driftwm → KDE:** kitty читает конфиг из `~/.config/driftwm-shell/kitty`
   (`KITTY_CONFIG_DIRECTORY`), fuzzel запускается обёрткой `driftwm-fuzzel --config …`;
-  `~/.config/kitty` и `~/.config/fuzzel` остаются для KDE; ярлык настроек помечен
+  `~/.config/kitty` и `~/.config/fuzzel` остаются для KDE; лаунчер `driftwm-launcher`
+  использует только `~/.config/driftwm-shell/appearance.json`; ярлык настроек помечен
   `OnlyShowIn=driftwm;`;
 - сеть по умолчанию не переключается (см. флаг `--network-manager`).
 
@@ -197,7 +205,7 @@ dotfiles/
   waybar/{config.jsonc, style.css, style.template.css, scripts/}
   driftwm-shell/{fuzzel.ini, kitty/kitty.conf}
   swaync/{config.json, style.css}
-  bin/driftwm-{wifi,bluetooth,wallpaper,settings,screenshot,fuzzel,settings-app}
+  bin/driftwm-{launcher,wifi,bluetooth,wallpaper,settings,screenshot,fuzzel,settings-app}
   settings-app/{app.py, index.html, style.css, app.js}
   applications/driftwm-settings.desktop
   xdg-desktop-portal/driftwm-portals.conf
@@ -226,7 +234,7 @@ mpvpaper 1.9 · Arch Linux (ядро 7.x) в QEMU 11.2 (`virtio-vga-gl`, 1920×1
 
 **driftloom 2.0** — desktop dotfiles for the [driftwm](https://github.com/malbiruk/driftwm)
 Wayland compositor (infinite canvas, Arch Linux): a single floating Waybar strip with
-four switchable designs, Spotlight launcher (fuzzel), swaync notifications, kitty
+four switchable designs, a custom Spotlight launcher `driftwm-launcher` (fuzzel is kept for menus), swaync notifications, kitty
 terminal, picture or live-video wallpapers, a compact music player and a full settings app.
 
 ### Designs
@@ -241,12 +249,19 @@ Full-size 1920×1080 screenshots: [Liquid Glass](screenshots/theme-liquid-glass-
 ### Features
 
 - **Waybar panel** — one compact centred row of capsules: hiding any module shifts its
-  neighbours with no empty holes. Contains ✦ Spotlight, the active window (app + clipped
+  neighbours with no empty holes. Contains ✦ launcher, the active window (app + clipped
   title), two more windows, the `›` overflow arrow (turns to `‹` while its dropdown is
   open), CPU/RAM/disk stats, canvas navigation (`◎ x, y · N%`, `⌂ 0,0`, bookmarks 1–4),
   clock with Russian date, screenshot, wallpaper menu, DND, weather, music-note icon
   (opens a compact player with track, progress and prev / play-pause / next), network/Wi-Fi,
   Bluetooth, tray, keyboard layout and settings.
+- **Custom `driftwm-launcher`** (Python + GTK3 + gtk-layer-shell): compact glass panel —
+  search on top (fuzzy match by name, description, keywords and `.desktop` id), app list
+  with icons and comments, non-empty category tabs at the bottom. Type to search, `↑↓`,
+  `Enter`, `Tab`/`Shift+Tab`, `Esc`; mouse works too. Opens with `Super+Space`, `Super+D`
+  or ✦ in the panel; invoking it again closes it. Follows the selected design and accent
+  from `appearance.json`; fuzzel stays only for dmenu menus (Wi-Fi, Bluetooth,
+  wallpapers, settings).
 - **Window overflow popup** — a small drop-down right under the `›` capsule, width fitted
   to the window titles, height fitted to the number of hidden windows.
 - **Wi-Fi and Bluetooth** from the panel: fuzzel menus driven by `nmcli` / `bluetoothctl`,
@@ -338,7 +353,7 @@ Logs: `journalctl --user -u driftwm.service -b`.
 
 | Keys | Action |
 | --- | --- |
-| `Super+Space`, `Super+D` | Spotlight (fuzzel) |
+| `Super+Space`, `Super+D` | Launcher `driftwm-launcher` (fuzzel for menus only) |
 | `Super+Return` | kitty |
 | `Super+W` / `Super+Shift+W` | Overview `zoom-to-fit` / active window cluster |
 | `Super+A` / `Super+C` / `Super+X` | home (0,0) / centre window / window under cursor |
@@ -356,7 +371,7 @@ Full tables (including panel clicks) are in [DRIFTWM-QEMU.md](DRIFTWM-QEMU.md).
 
 ### Settings
 
-- Gear `⚙` in the panel, stats capsule, “Настройки driftwm” in Spotlight or
+- Gear `⚙` in the panel, stats capsule, “Настройки driftwm” in the launcher or
   `driftwm-settings-app` (`--page display|wifi|bluetooth|audio|notifications|keyboard|system`).
 - Appearance/designs/customisation, wallpapers, window corner radius and opacity, blur,
   animation speed, focus-follows-mouse, snap, display resolution/refresh rate/scale, Wi-Fi,
@@ -373,6 +388,7 @@ Full tables (including panel clicks) are in [DRIFTWM-QEMU.md](DRIFTWM-QEMU.md).
   `XDG_SESSION_DESKTOP=driftwm`, empty `KDE_*`; portals come from `driftwm-portals.conf`.
 - **driftwm → KDE:** kitty reads `~/.config/driftwm-shell/kitty`
   (`KITTY_CONFIG_DIRECTORY`), fuzzel runs through the `driftwm-fuzzel --config …` wrapper;
+  the `driftwm-launcher` reads only `~/.config/driftwm-shell/appearance.json`;
   `~/.config/kitty` and `~/.config/fuzzel` stay untouched for KDE. Network is not switched
   unless `--network-manager` is passed.
 
@@ -385,7 +401,7 @@ dotfiles/
   waybar/{config.jsonc, style.css, style.template.css, scripts/}
   driftwm-shell/{fuzzel.ini, kitty/kitty.conf}
   swaync/{config.json, style.css}
-  bin/driftwm-{wifi,bluetooth,wallpaper,settings,screenshot,fuzzel,settings-app}
+  bin/driftwm-{launcher,wifi,bluetooth,wallpaper,settings,screenshot,fuzzel,settings-app}
   settings-app/{app.py, index.html, style.css, app.js}
   applications/driftwm-settings.desktop
   xdg-desktop-portal/driftwm-portals.conf
